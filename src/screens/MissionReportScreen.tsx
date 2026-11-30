@@ -6972,7 +6972,7 @@ function MissionActivityExperience({
             style={{ transform: [{ rotate: `${headingRotation}deg` }] }}
           />
         </View>
-        <Text style={fieldExperienceStyles.homeHeadingValue}>{headingValue}°</Text>
+        <Text style={fieldExperienceStyles.homeHeadingValue}>{headingValue}</Text>
         <View style={fieldExperienceStyles.homeHeadingDirBadge}>
           <Text style={fieldExperienceStyles.homeHeadingDirText}>{headingDirection}</Text>
         </View>

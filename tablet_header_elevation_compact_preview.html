@@ -934,6 +934,192 @@
       margin-top: 6px;
       white-space: nowrap;
     }
+
+    /* ─── 5. HEADING DEGREE HUD PILL (HOME SCREEN POSITION) ─── */
+    .home-heading-hud-pill {
+      position: absolute;
+      top: 76px;
+      left: 18px;
+      z-index: 45;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #FFFFFF;
+      border-radius: 20px;
+      padding: 5px 10px;
+      border: 1px solid #E2E8F0;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18), 0 2px 4px rgba(0, 0, 0, 0.1);
+      cursor: pointer;
+      user-select: none;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.2s ease, border-color 0.2s ease;
+    }
+
+    .home-heading-hud-pill:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.25);
+    }
+
+    .home-heading-hud-pill.dark {
+      background: rgba(15, 29, 58, 0.95);
+      border-color: rgba(56, 189, 248, 0.35);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    }
+
+    .home-heading-dial {
+      width: 24px;
+      height: 24px;
+      border-radius: 12px;
+      background: #EBF3FE;
+      border: 1px solid #CFE0FC;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.05);
+    }
+
+    .home-heading-hud-pill.dark .home-heading-dial {
+      background: #0B162C;
+      border-color: #1E3A8A;
+    }
+
+    .home-heading-needle-svg {
+      width: 14px;
+      height: 14px;
+      transition: transform 0.15s ease-out;
+    }
+
+    .home-heading-val {
+      font-size: 14px;
+      font-weight: 900;
+      letter-spacing: -0.3px;
+      color: #0F2B48;
+    }
+
+    .home-heading-hud-pill.dark .home-heading-val {
+      color: #FFFFFF;
+    }
+
+    .home-heading-dir-badge {
+      background: #1475EE;
+      padding: 2px 6px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .home-heading-dir-text {
+      color: #FFFFFF;
+      font-size: 9px;
+      font-weight: 900;
+      letter-spacing: 0.5px;
+    }
+
+    /* ─── 6. AVIONICS HEADING DEGREE RIBBON / COMPASS TAPE ─── */
+    .heading-degree-tape-bar {
+      position: absolute;
+      top: 74px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 42;
+      width: 440px;
+      height: 40px;
+      background: rgba(11, 22, 44, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      border-radius: 10px;
+      backdrop-filter: blur(14px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 8px;
+      overflow: hidden;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+
+    .heading-degree-tape-bar.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-50%) translateY(-10px);
+    }
+
+    .tape-viewport {
+      flex: 1;
+      height: 100%;
+      position: relative;
+      overflow: hidden;
+      mask-image: linear-gradient(to right, transparent, black 15%, black 85%, transparent);
+      -webkit-mask-image: linear-gradient(to right, transparent, black 15%, black 85%, transparent);
+    }
+
+    .tape-center-marker {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      color: #38BDF8;
+      font-size: 11px;
+      font-weight: 900;
+      z-index: 10;
+      line-height: 1;
+      pointer-events: none;
+    }
+
+    .tape-track {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      display: flex;
+      align-items: center;
+      transition: transform 0.1s cubic-bezier(0.1, 0.9, 0.2, 1);
+      will-change: transform;
+    }
+
+    .tape-tick {
+      width: 40px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-size: 9px;
+      font-weight: 700;
+      color: #64748B;
+      user-select: none;
+    }
+
+    .tape-tick.cardinal {
+      color: #38BDF8;
+      font-weight: 900;
+      font-size: 11px;
+    }
+
+    .tape-tick-mark {
+      width: 1px;
+      height: 6px;
+      background: rgba(255, 255, 255, 0.2);
+      margin-top: 2px;
+    }
+
+    .tape-tick.cardinal .tape-tick-mark {
+      height: 10px;
+      background: #38BDF8;
+      width: 2px;
+    }
+
+    .heading-digital-chip {
+      background: #1475EE;
+      color: #FFFFFF;
+      font-size: 11px;
+      font-weight: 900;
+      padding: 4px 8px;
+      border-radius: 6px;
+      letter-spacing: 0.3px;
+      white-space: nowrap;
+      margin-left: 8px;
+      box-shadow: 0 0 10px rgba(20, 117, 238, 0.5);
+    }
   </style>
 </head>
 <body>
@@ -948,6 +1134,21 @@
       </div>
     </div>
     <div class="toolbar-actions">
+      <!-- Heading Interactive Controls -->
+      <div class="toolbar-heading-group" style="display: flex; align-items: center; gap: 8px; background: rgba(15, 23, 42, 0.7); padding: 5px 12px; border-radius: 10px; border: 1px solid rgba(56, 189, 248, 0.25);">
+        <span style="font-size: 11px; font-weight: 800; color: var(--sky-cyan);">🧭 HEADING:</span>
+        <input type="range" id="headingSlider" min="0" max="359" value="357" oninput="updateHeading(Number(this.value))" style="width: 100px; cursor: pointer; accent-color: #1475EE;">
+        <span id="sliderHeadingReadout" style="font-size: 12px; font-weight: 900; min-width: 48px; color: #FFF;">357° N</span>
+        <button class="btn-test" style="padding: 3px 6px; font-size: 10px;" onclick="setHeadingPreset(0)">0° N</button>
+        <button class="btn-test" style="padding: 3px 6px; font-size: 10px;" onclick="setHeadingPreset(90)">90° E</button>
+        <button class="btn-test" style="padding: 3px 6px; font-size: 10px;" onclick="setHeadingPreset(180)">180° S</button>
+        <button class="btn-test" style="padding: 3px 6px; font-size: 10px;" onclick="setHeadingPreset(270)">270° W</button>
+        <button class="btn-test" style="padding: 3px 6px; font-size: 10px;" onclick="setHeadingPreset(357)">357°</button>
+        <button class="btn-test active" id="btnToggleTape" onclick="toggleHeadingTapeMode()" style="padding: 3px 8px; font-size: 10px;">
+          <span id="tapeToggleText">Tape Bar: ON</span>
+        </button>
+      </div>
+
       <button class="btn-test active" id="btnToggleLeft" onclick="toggleLeftPanel()">
         <span>📍 Left Panel (Way To Mark)</span>
       </button>
@@ -969,6 +1170,28 @@
     <!-- SIMULATED MAP BACKGROUND -->
     <div class="simulated-map">
       <div class="map-grid-accent"></div>
+
+      <!-- ─── 1. HOME SCREEN COMPACT HEADING HUD PILL (AS VISIBLE IN HOME SCREEN) ─── -->
+      <div class="home-heading-hud-pill" id="homeHeadingHudPill" onclick="toggleHeadingTheme()" title="Home Screen Heading HUD Pill (Click to toggle Light/Dark style)">
+        <div class="home-heading-dial">
+          <svg class="home-heading-needle-svg" id="homeHeadingNeedle" viewBox="0 0 24 24">
+            <polygon points="12,2 19,21 12,17 5,21" fill="#1475EE" />
+          </svg>
+        </div>
+        <span class="home-heading-val" id="homeHeadingVal">357°</span>
+        <div class="home-heading-dir-badge">
+          <span class="home-heading-dir-text" id="homeHeadingDirText">N</span>
+        </div>
+      </div>
+
+      <!-- ─── 2. AVIONICS HEADING DEGREE RIBBON / COMPASS TAPE BAR ─── -->
+      <div class="heading-degree-tape-bar" id="headingDegreeTapeBar" title="Avionics Heading Tape Bar">
+        <div class="tape-viewport">
+          <div class="tape-center-marker">▼</div>
+          <div class="tape-track" id="tapeTrack"></div>
+        </div>
+        <div class="heading-digital-chip" id="headingDigitalChip">357° N</div>
+      </div>
 
       <!-- Rover Marker on Simulated Map -->
       <div class="rover-marker">
@@ -1410,6 +1633,112 @@
       const along = (currentDistM * 20).toFixed(1);
       document.getElementById("panelAlongVal").innerText = "+" + along + " mm";
     }
+
+    // ─── HEADING STATE & COMPASS TAPE LOGIC ───
+    let currentHeading = 357;
+    let headingTapeVisible = true;
+    const pxPerDeg = 4; // 4px per degree in tape
+
+    function initHeadingTape() {
+      const track = document.getElementById("tapeTrack");
+      if (!track) return;
+      track.innerHTML = "";
+      
+      const cardinalMap = {
+        0: "N", 45: "NE", 90: "E", 135: "SE", 180: "S", 225: "SW", 270: "W", 315: "NW", 360: "N"
+      };
+
+      // Generate ticks from -180 to 540 degrees so it wraps seamlessly around 0-360
+      for (let deg = -180; deg <= 540; deg += 10) {
+        const normDeg = ((deg % 360) + 360) % 360;
+        const tick = document.createElement("div");
+        tick.className = "tape-tick";
+        if (cardinalMap[normDeg]) {
+          tick.classList.add("cardinal");
+          tick.innerHTML = `<span>${cardinalMap[normDeg]}</span><div class="tape-tick-mark"></div>`;
+        } else {
+          tick.innerHTML = `<span>${normDeg}°</span><div class="tape-tick-mark"></div>`;
+        }
+        tick.style.position = "absolute";
+        tick.style.left = `${(deg * pxPerDeg)}px`;
+        track.appendChild(tick);
+      }
+      updateHeading(currentHeading);
+    }
+
+    function getCardinal(deg) {
+      const labels = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+      const normalized = ((deg % 360) + 360) % 360;
+      return labels[Math.round(normalized / 45) % labels.length] || "N";
+    }
+
+    function updateHeading(deg) {
+      currentHeading = ((deg % 360) + 360) % 360;
+      const cardinal = getCardinal(currentHeading);
+      const rounded = Math.round(currentHeading);
+
+      // 1. Update Home Screen Heading HUD Pill (Matching screenshot exactly)
+      const needle = document.getElementById("homeHeadingNeedle");
+      if (needle) needle.style.transform = `rotate(${rounded}deg)`;
+      const valEl = document.getElementById("homeHeadingVal");
+      if (valEl) valEl.innerText = `${rounded}°`;
+      const dirEl = document.getElementById("homeHeadingDirText");
+      if (dirEl) dirEl.innerText = cardinal;
+
+      // 2. Update Heading Ribbon / Tape Bar
+      const track = document.getElementById("tapeTrack");
+      if (track) {
+        track.style.transform = `translateX(${-currentHeading * pxPerDeg}px)`;
+      }
+      const digitalChip = document.getElementById("headingDigitalChip");
+      if (digitalChip) digitalChip.innerText = `${rounded}° ${cardinal}`;
+
+      // 3. Update Toolbar Controls
+      const slider = document.getElementById("headingSlider");
+      if (slider && Number(slider.value) !== rounded) slider.value = rounded;
+      const sliderReadout = document.getElementById("sliderHeadingReadout");
+      if (sliderReadout) sliderReadout.innerText = `${rounded}° ${cardinal}`;
+
+      // 4. Update Rover Marker Orientation on Simulated Map
+      const roverIcon = document.querySelector(".rover-icon-wrap");
+      if (roverIcon) {
+        roverIcon.style.transform = `rotate(${rounded}deg)`;
+      }
+
+      // 5. Update Diagnostics Panel heading card if present
+      const diagHeadingVal = document.querySelector("#rightCompactPanel .detail-card:nth-child(2) .detail-val");
+      if (diagHeadingVal) {
+        diagHeadingVal.innerHTML = `${currentHeading.toFixed(1)}° <span style="font-size: 11px; color: var(--sky-cyan);">${cardinal}</span>`;
+      }
+    }
+
+    function setHeadingPreset(deg) {
+      updateHeading(deg);
+    }
+
+    function toggleHeadingTapeMode() {
+      headingTapeVisible = !headingTapeVisible;
+      const bar = document.getElementById("headingDegreeTapeBar");
+      const text = document.getElementById("tapeToggleText");
+      const btn = document.getElementById("btnToggleTape");
+      if (headingTapeVisible) {
+        bar.classList.remove("hidden");
+        text.innerText = "Tape Bar: ON";
+        btn.classList.add("active");
+      } else {
+        bar.classList.add("hidden");
+        text.innerText = "Tape Bar: OFF";
+        btn.classList.remove("active");
+      }
+    }
+
+    function toggleHeadingTheme() {
+      const pill = document.getElementById("homeHeadingHudPill");
+      if (pill) pill.classList.toggle("dark");
+    }
+
+    // Initialize heading ribbon tape on load
+    window.addEventListener("DOMContentLoaded", initHeadingTape);
   </script>
 </body>
 </html>
