@@ -1367,15 +1367,19 @@ export default function MissionReportScreen({
       const liveRunId = String(backendMission?.mission_run_id ?? "").trim();
       const reportRunId = String(canonicalMissionReport?.mission_run_id ?? "").trim();
       const canonicalMatchesLiveRun =
-        !liveRunId || (Boolean(reportRunId) && liveRunId === reportRunId);
+        !holdingForNewReportRunRef.current &&
+        !isStartingMission &&
+        Boolean(liveRunId) &&
+        Boolean(reportRunId) &&
+        liveRunId === reportRunId;
       const reportRow = canonicalMatchesLiveRun
         ? canonicalReportProjection?.statusMap[pointNumber]
         : undefined;
 
       const runtimeRow =
-        effectiveStatusMap[
-          waypoint.sn
-        ];
+        holdingForNewReportRunRef.current || isStartingMission
+          ? undefined
+          : effectiveStatusMap[waypoint.sn];
 
       const reconciledRow =
         reconcileMissionReportRow(
@@ -1408,11 +1412,14 @@ export default function MissionReportScreen({
        * This is copy/format only; no accuracy is reconstructed.
        */
       // Newest current-run result wins, whichever transport delivered it.
-      const runtimePointResult = newerPointResult(
-        currentRunSocketPointResults[pointId],
-        currentRunBackendPointResults.byId.get(pointId) ??
-          currentRunBackendPointResults.byIndex.get(waypointIndex),
-      );
+      const runtimePointResult =
+        holdingForNewReportRunRef.current || isStartingMission
+          ? undefined
+          : newerPointResult(
+              currentRunSocketPointResults[pointId],
+              currentRunBackendPointResults.byId.get(pointId) ??
+                currentRunBackendPointResults.byIndex.get(waypointIndex),
+            );
 
       const runtimePointAccuracy =
         runtimePointResult &&
@@ -1526,7 +1533,10 @@ export default function MissionReportScreen({
             ...runtimeTerminalRow,
             remark: reconciledRow?.remark ?? "Along — | Cross — | Overall —",
           }
-        : reconciledRow ?? (previousRowIsTerminal ? previousRow : null);
+        : reconciledRow ??
+          (previousRowIsTerminal && !holdingForNewReportRunRef.current && !isStartingMission
+            ? previousRow
+            : null);
 
       const runtimeAlong =
         typeof runtimeAccuracy?.along_track_error_mm === "number" &&
@@ -1798,7 +1808,17 @@ export default function MissionReportScreen({
         return;
       }
 
-      setBackendMission(mission, { fresh: true });
+      // If we are holding for a new report run after pressing Start,
+      // or if the backend still returns the stale previous run ID, strip stale point_results
+      const isStaleRun =
+        holdingForNewReportRunRef.current ||
+        (staleMissionRunIdRef.current != null &&
+          String(mission.mission_run_id ?? "").trim() === staleMissionRunIdRef.current);
+      const missionToSet = isStaleRun
+        ? { ...mission, point_results: {}, run_end: undefined }
+        : mission;
+
+      setBackendMission(missionToSet, { fresh: true });
 
       const state = String(mission.state ?? "")
         .trim()
@@ -3099,12 +3119,16 @@ export default function MissionReportScreen({
     );
     setStatusMap({});
     resetPointStatusMap();
+    resetVerifiedProgress();
     setSocketPointResults(EMPTY_POINT_RESULTS);
     setPreviousMissionData(null);
-    setBackendMission((prev) =>
-      prev ? { ...prev, point_results: {} } : null,
-      { fresh: true },
-    );
+    setBackendMissionState((prev: MissionRuntimeState | null) => {
+      const next = prev
+        ? { ...prev, point_results: {}, run_end: undefined }
+        : null;
+      backendMissionRef.current = next;
+      return next;
+    });
     // Do not let terminal rows from the prior mission bridge into a new run.
     previousReportStatusMapRef.current = null;
 
@@ -3125,6 +3149,16 @@ export default function MissionReportScreen({
     setMissionStartTime(null);
     setMissionEndTime(null);
     setWaitingForManual(false);
+
+    PersistentStorage.saveStatusMap({}).catch(() => undefined);
+    PersistentStorage.saveMissionEndTime(null).catch(() => undefined);
+
+    setMissionSnapshot({
+      waypoints: (waypoints ?? []).map((wp) => ({ lat: wp.lat, lon: wp.lon, sn: wp.sn })),
+      statusMap: {},
+      activeWaypointIndex: null,
+      isDraft: false,
+    });
     // TRAIL DISABLED: Clear trail commented out
     // setTrailPoints([]);
     // trailPointsRef.current = [];
@@ -6889,10 +6923,19 @@ function MissionActivityExperience({
     outputRange: [1, 0.96],
   });
 
+  const isFreshRunStarting = isStarting || isPreparing;
   const selectedWp = selectedPointIndex !== null ? activityWaypoints[selectedPointIndex] : null;
-  const selectedPointAccMm = selectedWp?.sn !== undefined ? pointAccuracyMm(realStatusMap[selectedWp.sn]) : null;
-  const selectedTier = commandAccuracyTier(selectedPointAccMm);
-  const selectedPointRemark = selectedWp?.remark || (selectedWp?.sn !== undefined ? (realStatusMap[selectedWp.sn] as any)?.remark : null) || "No remark recorded";
+  const selectedPointAccMm =
+    !isFreshRunStarting && selectedWp?.sn !== undefined
+      ? pointAccuracyMm(realStatusMap[selectedWp.sn])
+      : null;
+  const selectedTier = isFreshRunStarting ? null : commandAccuracyTier(selectedPointAccMm);
+  const selectedPointRemark =
+    selectedWp?.remark ||
+    (!isFreshRunStarting && selectedWp?.sn !== undefined
+      ? (realStatusMap[selectedWp.sn] as any)?.remark
+      : null) ||
+    "No remark recorded";
 
   // When a run starts, bring the progress deck up so the operator sees it
   // fill in. Only on the idle -> active transition: a deck the operator closed
@@ -7307,7 +7350,7 @@ function MissionActivityExperience({
               }}
             >
               {/* Optional Selected Point Inspection Overlay */}
-              {selectedWp != null && (
+              {selectedWp != null && !isStarting && !isPreparing && (
                 <View style={fieldExperienceStyles.pointInspectionBanner}>
                   <View style={fieldExperienceStyles.pointInspectionHeader}>
                     <View style={fieldExperienceStyles.pointInspectionTitleWrap}>
@@ -7436,13 +7479,14 @@ function MissionActivityExperience({
                 contentContainerStyle={fieldExperienceStyles.deckStepperScrollMinimal}
               >
                 {activityWaypoints.map((waypoint, index) => {
-                  const pointStatus = String(realStatusMap[waypoint.sn]?.status ?? "").toLowerCase();
-                  const isDone = isTerminalWaypointStatus(pointStatus as WaypointUiStatus);
+                  const isFreshRunStarting = isStarting || isPreparing;
+                  const pointStatus = isFreshRunStarting ? "pending" : String(realStatusMap[waypoint.sn]?.status ?? "").toLowerCase();
+                  const isDone = !isFreshRunStarting && isTerminalWaypointStatus(pointStatus as WaypointUiStatus);
                   const isActive = index === currentPoint && !isDone;
 
                   // Recorded accuracy only. A finished point without a measurement
                   // shows its outcome, never an invented number.
-                  const accMm = pointAccuracyMm(realStatusMap[waypoint.sn]);
+                  const accMm = isFreshRunStarting ? null : pointAccuracyMm(realStatusMap[waypoint.sn]);
                   const outcomeTier =
                     pointStatus === "failed" || pointStatus === "aborted" || pointStatus === "stopped"
                       ? { label: "Failed", color: "#DC2626", solidBg: "#DC2626", bg: "#FEF2F2", border: "#C43C34" }
@@ -7480,7 +7524,7 @@ function MissionActivityExperience({
                       </View>
 
                       {/* Sub-Block with Colored Background & White Text */}
-                      {isDone || accMm != null ? (
+                      {!isFreshRunStarting && (isDone || accMm != null) ? (
                         <View style={[fieldExperienceStyles.stepCardSubBlock, { backgroundColor: tier.solidBg }]}>
                           <Text style={fieldExperienceStyles.stepCardSubBlockAcc}>
                             {accMm != null ? `${accMm} mm` : "— mm"}

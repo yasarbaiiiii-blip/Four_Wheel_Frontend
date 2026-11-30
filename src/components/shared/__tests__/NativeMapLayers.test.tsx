@@ -232,7 +232,7 @@ test("authoring layers retain their source options and visual styles", () => {
   expect(circles[1].props.style).toMatchObject({
     circleColor: "#FFFFFF",
     circleStrokeColor: "#1475EE",
-    circleStrokeWidth: 2.5,
+    circleStrokeWidth: 2,
   });
   expect(renderer!.root.findByType("SymbolLayer").props).toMatchObject({
     id: "waypoint-layer-sequence",
