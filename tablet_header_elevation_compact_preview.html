@@ -935,84 +935,388 @@
       white-space: nowrap;
     }
 
-    /* ─── 5. HEADING DEGREE HUD PILL (HOME SCREEN POSITION) ─── */
-    .home-heading-hud-pill {
+    /* ─── 5. MINIMAL MODERN COMPASS STYLES (4 CONCEPTS) ─── */
+    
+    /* STYLE A: Aero Rose Capsule (Modern Cockpit HUD) */
+    .compass-style-rose {
       position: absolute;
       top: 76px;
       left: 18px;
       z-index: 45;
       display: flex;
       align-items: center;
-      gap: 8px;
-      background: #FFFFFF;
-      border-radius: 20px;
-      padding: 5px 10px;
-      border: 1px solid #E2E8F0;
-      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18), 0 2px 4px rgba(0, 0, 0, 0.1);
+      gap: 10px;
+      background: rgba(11, 22, 44, 0.94);
+      border-radius: 26px;
+      padding: 6px 14px 6px 6px;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      backdrop-filter: blur(16px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), 0 0 16px rgba(20, 117, 238, 0.2);
       cursor: pointer;
       user-select: none;
-      transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.2s ease, border-color 0.2s ease;
+      transition: all 0.25s ease;
     }
-
-    .home-heading-hud-pill:hover {
+    .compass-style-rose:hover {
+      border-color: #38BDF8;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.7), 0 0 20px rgba(56, 189, 248, 0.35);
       transform: translateY(-1px);
-      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.25);
     }
-
-    .home-heading-hud-pill.dark {
-      background: rgba(15, 29, 58, 0.95);
-      border-color: rgba(56, 189, 248, 0.35);
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
-    }
-
-    .home-heading-dial {
-      width: 24px;
-      height: 24px;
-      border-radius: 12px;
-      background: #EBF3FE;
-      border: 1px solid #CFE0FC;
+    .rose-dial-wrap {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: radial-gradient(circle, #0F2042 0%, #070D1A 100%);
+      border: 1.5px solid rgba(56, 189, 248, 0.4);
+      position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: inset 0 1px 2px rgba(0,0,0,0.05);
+      box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.8), 0 0 8px rgba(20, 117, 238, 0.3);
+      flex-shrink: 0;
     }
-
-    .home-heading-hud-pill.dark .home-heading-dial {
-      background: #0B162C;
-      border-color: #1E3A8A;
+    .rose-dial-bg-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
     }
-
-    .home-heading-needle-svg {
-      width: 14px;
-      height: 14px;
-      transition: transform 0.15s ease-out;
+    .rose-needle-svg {
+      width: 30px;
+      height: 30px;
+      position: relative;
+      z-index: 2;
+      transition: transform 0.1s cubic-bezier(0.1, 0.9, 0.2, 1);
+      filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.6));
     }
-
-    .home-heading-val {
-      font-size: 14px;
+    .rose-data-group {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .rose-val-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .rose-deg-val {
+      font-size: 17px;
       font-weight: 900;
-      letter-spacing: -0.3px;
-      color: #0F2B48;
-    }
-
-    .home-heading-hud-pill.dark .home-heading-val {
+      letter-spacing: -0.4px;
       color: #FFFFFF;
+      font-variant-numeric: tabular-nums;
+    }
+    .rose-dir-chip {
+      background: #1475EE;
+      color: #FFFFFF;
+      font-size: 10px;
+      font-weight: 900;
+      padding: 1px 6px;
+      border-radius: 5px;
+      letter-spacing: 0.5px;
+    }
+    .rose-sub-label {
+      font-size: 8px;
+      font-weight: 800;
+      color: #64748B;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
     }
 
-    .home-heading-dir-badge {
-      background: #1475EE;
-      padding: 2px 6px;
-      border-radius: 6px;
+    /* STYLE B: Circular Halo Disc (Apple Compass / DJI Minimal) */
+    .compass-style-disc {
+      position: absolute;
+      top: 76px;
+      left: 18px;
+      z-index: 45;
+      width: 62px;
+      height: 62px;
+      border-radius: 50%;
+      background: rgba(11, 22, 44, 0.94);
+      border: 1.5px solid rgba(56, 189, 248, 0.35);
+      backdrop-filter: blur(16px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), 0 0 16px rgba(20, 117, 238, 0.25);
       display: flex;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.25s ease;
+      overflow: hidden;
     }
-
-    .home-heading-dir-text {
+    .compass-style-disc:hover {
+      border-color: #38BDF8;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.7), 0 0 20px rgba(56, 189, 248, 0.4);
+      transform: translateY(-1px);
+    }
+    .disc-index-top {
+      position: absolute;
+      top: 2px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 0;
+      height: 0;
+      border-left: 4px solid transparent;
+      border-right: 4px solid transparent;
+      border-top: 5px solid #38BDF8;
+      z-index: 5;
+    }
+    .disc-rose-ring {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transition: transform 0.1s cubic-bezier(0.1, 0.9, 0.2, 1);
+    }
+    .disc-center-content {
+      position: relative;
+      z-index: 3;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+    }
+    .disc-center-deg {
+      font-size: 15px;
+      font-weight: 900;
       color: #FFFFFF;
+      letter-spacing: -0.3px;
+      font-variant-numeric: tabular-nums;
+    }
+    .disc-center-dir {
       font-size: 9px;
       font-weight: 900;
+      color: #38BDF8;
+      margin-top: 2px;
       letter-spacing: 0.5px;
+    }
+
+    /* STYLE C: Horizon Arc HUD (Modern EV Minimalist) */
+    .compass-style-arc {
+      position: absolute;
+      top: 76px;
+      left: 18px;
+      z-index: 45;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: rgba(11, 22, 44, 0.94);
+      border-radius: 12px;
+      padding: 6px 12px;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      backdrop-filter: blur(16px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.25s ease;
+    }
+    .compass-style-arc:hover {
+      border-color: #38BDF8;
+      transform: translateY(-1px);
+    }
+    .arc-gauge-wrap {
+      width: 36px;
+      height: 36px;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .arc-gauge-svg {
+      width: 100%;
+      height: 100%;
+    }
+    .arc-needle-group {
+      transition: transform 0.1s cubic-bezier(0.1, 0.9, 0.2, 1);
+      transform-origin: 18px 18px;
+    }
+    .arc-val-group {
+      display: flex;
+      flex-direction: column;
+    }
+    .arc-val-row {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+    }
+    .arc-deg-val {
+      font-size: 17px;
+      font-weight: 900;
+      color: #FFFFFF;
+      letter-spacing: -0.3px;
+      font-variant-numeric: tabular-nums;
+    }
+    .arc-dir-text {
+      font-size: 11px;
+      font-weight: 900;
+      color: #38BDF8;
+      letter-spacing: 0.5px;
+    }
+    .arc-sub-text {
+      font-size: 8px;
+      font-weight: 800;
+      color: #64748B;
+      letter-spacing: 0.7px;
+      text-transform: uppercase;
+    }
+
+    /* Segmented Style Switcher in Toolbar */
+    .compass-style-switcher {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: rgba(11, 22, 44, 0.9);
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid rgba(56, 189, 248, 0.3);
+    }
+    .btn-style-pill {
+      background: transparent;
+      border: none;
+      color: #94A3B8;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .btn-style-pill:hover {
+      color: #FFFFFF;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .btn-style-pill.active {
+      background: #1475EE;
+      color: #FFFFFF;
+      box-shadow: 0 0 10px rgba(20, 117, 238, 0.5);
+    }
+
+    /* Showcase Container Below Tablet */
+    .compass-showcase-section {
+      width: 100%;
+      max-width: 1320px;
+      margin-top: 28px;
+      background: rgba(11, 22, 44, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 16px;
+      padding: 20px 24px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+    }
+    .showcase-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      padding-bottom: 12px;
+    }
+    .showcase-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .showcase-badge {
+      background: linear-gradient(135deg, #10B981, #1475EE);
+      color: #FFFFFF;
+      font-size: 10px;
+      font-weight: 900;
+      padding: 3px 8px;
+      border-radius: 5px;
+      letter-spacing: 0.5px;
+    }
+    .showcase-title {
+      font-size: 16px;
+      font-weight: 900;
+      color: #FFFFFF;
+    }
+    .showcase-subtitle {
+      font-size: 11px;
+      color: #94A3B8;
+      font-weight: 600;
+    }
+    .showcase-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+    }
+    .showcase-card {
+      background: rgba(15, 29, 58, 0.85);
+      border: 1px solid rgba(41, 68, 111, 0.8);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: all 0.25s ease;
+      position: relative;
+      cursor: pointer;
+    }
+    .showcase-card:hover {
+      border-color: #38BDF8;
+      box-shadow: 0 8px 24px rgba(20, 117, 238, 0.25);
+      transform: translateY(-2px);
+    }
+    .showcase-card.selected {
+      border-color: #10B981;
+      background: rgba(16, 185, 129, 0.08);
+      box-shadow: 0 0 20px rgba(16, 185, 129, 0.25);
+    }
+    .showcase-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .showcase-card-name {
+      font-size: 13px;
+      font-weight: 900;
+      color: #FFFFFF;
+    }
+    .showcase-card-tag {
+      font-size: 9px;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(56, 189, 248, 0.15);
+      color: #38BDF8;
+    }
+    .showcase-card-preview-stage {
+      height: 90px;
+      background: radial-gradient(circle, #0F2042 0%, #070D1A 100%);
+      border: 1px dashed rgba(56, 189, 248, 0.2);
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    .showcase-card-desc {
+      font-size: 11px;
+      color: #94A3B8;
+      line-height: 1.4;
+    }
+    .showcase-card-btn {
+      background: #1475EE;
+      color: #FFFFFF;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: background 0.2s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .showcase-card-btn:hover {
+      background: #2563EB;
     }
 
     /* ─── 6. AVIONICS HEADING DEGREE RIBBON / COMPASS TAPE ─── */
@@ -1144,9 +1448,14 @@
         <button class="btn-test" style="padding: 3px 6px; font-size: 10px;" onclick="setHeadingPreset(180)">180° S</button>
         <button class="btn-test" style="padding: 3px 6px; font-size: 10px;" onclick="setHeadingPreset(270)">270° W</button>
         <button class="btn-test" style="padding: 3px 6px; font-size: 10px;" onclick="setHeadingPreset(357)">357°</button>
-        <button class="btn-test active" id="btnToggleTape" onclick="toggleHeadingTapeMode()" style="padding: 3px 8px; font-size: 10px;">
-          <span id="tapeToggleText">Tape Bar: ON</span>
-        </button>
+      </div>
+
+      <!-- Minimal Modern Compass Style Switcher -->
+      <div class="compass-style-switcher" title="Choose Minimal Modern Compass Concept">
+        <button class="btn-style-pill active" id="btnStyleRose" onclick="selectCompassStyle('rose')">🌹 Rose Capsule</button>
+        <button class="btn-style-pill" id="btnStyleDisc" onclick="selectCompassStyle('disc')">🧭 Circular Disc</button>
+        <button class="btn-style-pill" id="btnStyleArc" onclick="selectCompassStyle('arc')">⚡ Arc Horizon</button>
+        <button class="btn-style-pill" id="btnStyleTape" onclick="selectCompassStyle('tape')">📏 Tape Bar</button>
       </div>
 
       <button class="btn-test active" id="btnToggleLeft" onclick="toggleLeftPanel()">
@@ -1171,20 +1480,93 @@
     <div class="simulated-map">
       <div class="map-grid-accent"></div>
 
-      <!-- ─── 1. HOME SCREEN COMPACT HEADING HUD PILL (AS VISIBLE IN HOME SCREEN) ─── -->
-      <div class="home-heading-hud-pill" id="homeHeadingHudPill" onclick="toggleHeadingTheme()" title="Home Screen Heading HUD Pill (Click to toggle Light/Dark style)">
-        <div class="home-heading-dial">
-          <svg class="home-heading-needle-svg" id="homeHeadingNeedle" viewBox="0 0 24 24">
-            <polygon points="12,2 19,21 12,17 5,21" fill="#1475EE" />
+      <!-- ─── MINIMAL MODERN COMPASS HUD MOUNT (TOP-LEFT) ─── -->
+
+      <!-- CONCEPT 1: Aero Rose Capsule (Compass Rose + Bold Degree + Cardinal Badge) -->
+      <div class="compass-style-rose" id="compassStyleRose" onclick="cycleCompassStyle()" title="Style 1: Aero Rose Capsule (Click to cycle styles)">
+        <div class="rose-dial-wrap">
+          <svg class="rose-dial-bg-svg" viewBox="0 0 44 44">
+            <circle cx="22" cy="22" r="20" fill="none" stroke="rgba(56,189,248,0.25)" stroke-width="1" />
+            <circle cx="22" cy="22" r="16" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="0.75" />
+            <!-- Radial hash ticks -->
+            <line x1="22" y1="2" x2="22" y2="7" stroke="#38BDF8" stroke-width="1.8" />
+            <line x1="42" y1="22" x2="37" y2="22" stroke="rgba(255,255,255,0.5)" stroke-width="1.2" />
+            <line x1="22" y1="42" x2="22" y2="37" stroke="rgba(255,255,255,0.5)" stroke-width="1.2" />
+            <line x1="2" y1="22" x2="7" y2="22" stroke="rgba(255,255,255,0.5)" stroke-width="1.2" />
+            <!-- Intermediate 30 deg ticks -->
+            <line x1="32" y1="4.7" x2="29.5" y2="9" stroke="rgba(255,255,255,0.25)" stroke-width="0.75" />
+            <line x1="39.3" y1="12" x2="35" y2="14.5" stroke="rgba(255,255,255,0.25)" stroke-width="0.75" />
+            <line x1="39.3" y1="32" x2="35" y2="29.5" stroke="rgba(255,255,255,0.25)" stroke-width="0.75" />
+            <line x1="32" y1="39.3" x2="29.5" y2="35" stroke="rgba(255,255,255,0.25)" stroke-width="0.75" />
+            <line x1="12" y1="39.3" x2="14.5" y2="35" stroke="rgba(255,255,255,0.25)" stroke-width="0.75" />
+            <line x1="4.7" y1="32" x2="9" y2="29.5" stroke="rgba(255,255,255,0.25)" stroke-width="0.75" />
+            <line x1="4.7" y1="12" x2="9" y2="14.5" stroke="rgba(255,255,255,0.25)" stroke-width="0.75" />
+            <line x1="12" y1="4.7" x2="14.5" y2="9" stroke="rgba(255,255,255,0.25)" stroke-width="0.75" />
+            <!-- North Cardinal letter -->
+            <text x="22" y="12" text-anchor="middle" font-size="7" font-weight="900" fill="#38BDF8">N</text>
+          </svg>
+          <!-- Precision Rotating Compass Needle -->
+          <svg class="rose-needle-svg" id="roseNeedleSvg" viewBox="0 0 28 28">
+            <polygon points="14,2 17,14 14,12 11,14" fill="#38BDF8" />
+            <polygon points="14,4 15.5,13 14,12 12.5,13" fill="#FFFFFF" />
+            <polygon points="14,26 17,14 14,16 11,14" fill="#64748B" />
+            <circle cx="14" cy="14" r="2.5" fill="#0B132B" stroke="#38BDF8" stroke-width="1.2" />
           </svg>
         </div>
-        <span class="home-heading-val" id="homeHeadingVal">357°</span>
-        <div class="home-heading-dir-badge">
-          <span class="home-heading-dir-text" id="homeHeadingDirText">N</span>
+        <div class="rose-data-group">
+          <div class="rose-val-row">
+            <span class="rose-deg-val" id="roseDegVal">357°</span>
+            <span class="rose-dir-chip" id="roseDirChip">N</span>
+          </div>
+          <span class="rose-sub-label">HEADING</span>
         </div>
       </div>
 
-      <!-- ─── 2. AVIONICS HEADING DEGREE RIBBON / COMPASS TAPE BAR ─── -->
+      <!-- CONCEPT 2: Circular Halo Compass Disc (Apple / DJI Minimal - Degrees INSIDE Compass) -->
+      <div class="compass-style-disc" id="compassStyleDisc" style="display: none;" onclick="cycleCompassStyle()" title="Style 2: Circular Disc (Click to cycle styles)">
+        <div class="disc-index-top"></div>
+        <svg class="disc-rose-ring" id="discRoseRing" viewBox="0 0 60 60">
+          <circle cx="30" cy="30" r="27" fill="none" stroke="rgba(56,189,248,0.2)" stroke-width="1" />
+          <circle cx="30" cy="30" r="23" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="0.5" />
+          <!-- Cardinal markers -->
+          <text x="30" y="10" text-anchor="middle" font-size="7" font-weight="900" fill="#10B981">N</text>
+          <text x="52" y="32.5" text-anchor="middle" font-size="6.5" font-weight="800" fill="rgba(255,255,255,0.7)">E</text>
+          <text x="30" y="54" text-anchor="middle" font-size="6.5" font-weight="800" fill="rgba(255,255,255,0.7)">S</text>
+          <text x="8" y="32.5" text-anchor="middle" font-size="6.5" font-weight="800" fill="rgba(255,255,255,0.7)">W</text>
+          <!-- 30 deg ticks -->
+          <line x1="30" y1="3" x2="30" y2="6" stroke="#10B981" stroke-width="1.5" />
+          <line x1="57" y1="30" x2="54" y2="30" stroke="rgba(255,255,255,0.4)" stroke-width="1" />
+          <line x1="30" y1="57" x2="30" y2="54" stroke="rgba(255,255,255,0.4)" stroke-width="1" />
+          <line x1="3" y1="30" x2="6" y2="30" stroke="rgba(255,255,255,0.4)" stroke-width="1" />
+        </svg>
+        <div class="disc-center-content">
+          <span class="disc-center-deg" id="discCenterDeg">357°</span>
+          <span class="disc-center-dir" id="discCenterDir">N</span>
+        </div>
+      </div>
+
+      <!-- CONCEPT 3: Modern Arc Horizon HUD (Automotive EV / Clean Minimalist) -->
+      <div class="compass-style-arc" id="compassStyleArc" style="display: none;" onclick="cycleCompassStyle()" title="Style 3: Arc Horizon (Click to cycle styles)">
+        <div class="arc-gauge-wrap">
+          <svg class="arc-gauge-svg" viewBox="0 0 36 36">
+            <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2.5" stroke-dasharray="66 22" stroke-linecap="round" transform="rotate(135 18 18)" />
+            <circle cx="18" cy="18" r="14" fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-dasharray="22 66" stroke-linecap="round" transform="rotate(135 18 18)" />
+            <g class="arc-needle-group" id="arcNeedleGroup">
+              <polygon points="18,4 20,9 16,9" fill="#38BDF8" />
+              <circle cx="18" cy="18" r="2" fill="#38BDF8" />
+            </g>
+          </svg>
+        </div>
+        <div class="arc-val-group">
+          <div class="arc-val-row">
+            <span class="arc-deg-val" id="arcDegVal">357°</span>
+            <span class="arc-dir-text" id="arcDirText">N</span>
+          </div>
+          <span class="arc-sub-text">NAV ANGLE</span>
+        </div>
+      </div>
+
+      <!-- ─── CONCEPT 4: AVIONICS HEADING DEGREE RIBBON / TAPE BAR ─── -->
       <div class="heading-degree-tape-bar" id="headingDegreeTapeBar" title="Avionics Heading Tape Bar">
         <div class="tape-viewport">
           <div class="tape-center-marker">▼</div>
@@ -1550,6 +1932,144 @@
 
   </div>
 
+  <!-- ─── MINIMAL MODERN COMPASS DESIGN SHOWCASE (FOR OPERATOR & TEAM REVIEW) ─── -->
+  <section class="compass-showcase-section">
+    <div class="showcase-header">
+      <div class="showcase-title-row">
+        <span class="showcase-badge">TEAM DESIGN LAB</span>
+        <div>
+          <div class="showcase-title">Minimal Modern Compass & Heading Degree Concepts</div>
+          <div class="showcase-subtitle">Engineered for 4WD Rover GCS · High legibility in harsh outdoor sunlight · Real-time synchronization</div>
+        </div>
+      </div>
+      <div style="font-size: 11px; color: var(--sky-cyan); font-weight: 700;">
+        ACTIVE DEGREE: <strong id="showcaseActiveDeg" style="color: #FFF;">357° N</strong>
+      </div>
+    </div>
+
+    <div class="showcase-grid">
+      <!-- CARD 1: Aero Rose Capsule -->
+      <div class="showcase-card selected" id="cardStyleRose" onclick="selectCompassStyle('rose')">
+        <div class="showcase-card-head">
+          <span class="showcase-card-name">1. Aero Rose Capsule</span>
+          <span class="showcase-card-tag" style="background: rgba(16, 185, 129, 0.15); color: #10B981;">RECOMMENDED</span>
+        </div>
+        <div class="showcase-card-preview-stage">
+          <div style="display: flex; align-items: center; gap: 10px; background: rgba(11, 22, 44, 0.94); border-radius: 26px; padding: 6px 14px 6px 6px; border: 1px solid rgba(56, 189, 248, 0.35);">
+            <div class="rose-dial-wrap" style="width: 38px; height: 38px;">
+              <svg class="rose-dial-bg-svg" viewBox="0 0 44 44">
+                <circle cx="22" cy="22" r="20" fill="none" stroke="rgba(56,189,248,0.3)" stroke-width="1" />
+                <line x1="22" y1="2" x2="22" y2="7" stroke="#38BDF8" stroke-width="1.5" />
+                <line x1="42" y1="22" x2="37" y2="22" stroke="rgba(255,255,255,0.4)" stroke-width="1" />
+                <line x1="22" y1="42" x2="22" y2="37" stroke="rgba(255,255,255,0.4)" stroke-width="1" />
+                <line x1="2" y1="22" x2="7" y2="22" stroke="rgba(255,255,255,0.4)" stroke-width="1" />
+                <text x="22" y="12" text-anchor="middle" font-size="7" font-weight="900" fill="#38BDF8">N</text>
+              </svg>
+              <svg class="rose-needle-svg" id="previewRoseNeedle" viewBox="0 0 28 28" style="width: 26px; height: 26px;">
+                <polygon points="14,2 17,14 14,12 11,14" fill="#38BDF8" />
+                <polygon points="14,4 15.5,13 14,12 12.5,13" fill="#FFFFFF" />
+                <polygon points="14,26 17,14 14,16 11,14" fill="#64748B" />
+                <circle cx="14" cy="14" r="2.5" fill="#0B132B" stroke="#38BDF8" stroke-width="1.2" />
+              </svg>
+            </div>
+            <div class="rose-data-group">
+              <div class="rose-val-row">
+                <span class="rose-deg-val" id="previewRoseDegVal">357°</span>
+                <span class="rose-dir-chip" id="previewRoseDirChip">N</span>
+              </div>
+              <span class="rose-sub-label">HEADING</span>
+            </div>
+          </div>
+        </div>
+        <div class="showcase-card-desc">
+          Circular compass dial with aerospace dual-color needle, bold digital degree, and royal blue cardinal badge in a unified glass pill.
+        </div>
+        <button class="showcase-card-btn" id="btnApplyCardRose"><span>✓ Active on Map</span></button>
+      </div>
+
+      <!-- CARD 2: Circular Halo Compass Disc -->
+      <div class="showcase-card" id="cardStyleDisc" onclick="selectCompassStyle('disc')">
+        <div class="showcase-card-head">
+          <span class="showcase-card-name">2. Circular Halo Disc</span>
+          <span class="showcase-card-tag">APPLE / DJI MINIMAL</span>
+        </div>
+        <div class="showcase-card-preview-stage">
+          <div style="width: 58px; height: 58px; border-radius: 50%; background: rgba(11, 22, 44, 0.94); border: 1.5px solid rgba(56, 189, 248, 0.4); position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; box-shadow: 0 4px 16px rgba(0,0,0,0.5);">
+            <div style="position: absolute; top: 2px; left: 50%; transform: translateX(-50%); width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid #38BDF8; z-index: 5;"></div>
+            <svg id="previewDiscRing" viewBox="0 0 60 60" style="position: absolute; inset: 0; width: 100%; height: 100%; transition: transform 0.1s linear;">
+              <circle cx="30" cy="30" r="27" fill="none" stroke="rgba(56,189,248,0.2)" stroke-width="1" />
+              <text x="30" y="11" text-anchor="middle" font-size="7" font-weight="900" fill="#10B981">N</text>
+              <text x="51" y="32.5" text-anchor="middle" font-size="6" font-weight="700" fill="rgba(255,255,255,0.6)">E</text>
+              <text x="30" y="53" text-anchor="middle" font-size="6" font-weight="700" fill="rgba(255,255,255,0.6)">S</text>
+              <text x="9" y="32.5" text-anchor="middle" font-size="6" font-weight="700" fill="rgba(255,255,255,0.6)">W</text>
+            </svg>
+            <div style="position: relative; z-index: 3; display: flex; flex-direction: column; align-items: center; line-height: 1;">
+              <span id="previewDiscDegVal" style="font-size: 14px; font-weight: 900; color: #FFF;">357°</span>
+              <span id="previewDiscDirChip" style="font-size: 8px; font-weight: 900; color: #38BDF8; margin-top: 1px;">N</span>
+            </div>
+          </div>
+        </div>
+        <div class="showcase-card-desc">
+          Unified circular disc where heading degree is placed <strong>directly inside the rotating compass</strong>. Zero wasted space, modern aviation aesthetic.
+        </div>
+        <button class="showcase-card-btn" id="btnApplyCardDisc" style="background: rgba(255,255,255,0.1);"><span>Select Design</span></button>
+      </div>
+
+      <!-- CARD 3: Modern Arc Horizon -->
+      <div class="showcase-card" id="cardStyleArc" onclick="selectCompassStyle('arc')">
+        <div class="showcase-card-head">
+          <span class="showcase-card-name">3. Modern Arc Horizon</span>
+          <span class="showcase-card-tag">EV / CLEAN HUD</span>
+        </div>
+        <div class="showcase-card-preview-stage">
+          <div style="display: flex; align-items: center; gap: 8px; background: rgba(11, 22, 44, 0.94); border-radius: 12px; padding: 6px 12px; border: 1px solid rgba(56, 189, 248, 0.35);">
+            <div style="width: 32px; height: 32px; position: relative;">
+              <svg viewBox="0 0 34 34" style="width: 100%; height: 100%;">
+                <circle cx="17" cy="17" r="13" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2.5" stroke-dasharray="60 20" stroke-linecap="round" transform="rotate(135 17 17)" />
+                <circle cx="17" cy="17" r="13" fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-dasharray="20 60" stroke-linecap="round" transform="rotate(135 17 17)" />
+                <polygon points="17,5 19,10 15,10" fill="#38BDF8" />
+              </svg>
+            </div>
+            <div style="display: flex; flex-direction: column;">
+              <div style="display: flex; align-items: baseline; gap: 4px;">
+                <span id="previewArcDegVal" style="font-size: 15px; font-weight: 900; color: #FFF;">357°</span>
+                <span id="previewArcDirChip" style="font-size: 10px; font-weight: 900; color: #38BDF8;">N</span>
+              </div>
+              <span style="font-size: 8px; font-weight: 800; color: #64748B;">NAV ANGLE</span>
+            </div>
+          </div>
+        </div>
+        <div class="showcase-card-desc">
+          Automotive EV / clean HUD style featuring a radial arc gauge with dynamic tracking pip and digital heading readout.
+        </div>
+        <button class="showcase-card-btn" id="btnApplyCardArc" style="background: rgba(255,255,255,0.1);"><span>Select Design</span></button>
+      </div>
+
+      <!-- CARD 4: Avionics Heading Tape Bar -->
+      <div class="showcase-card" id="cardStyleTape" onclick="selectCompassStyle('tape')">
+        <div class="showcase-card-head">
+          <span class="showcase-card-name">4. Avionics Tape Bar</span>
+          <span class="showcase-card-tag">FLIGHT HUD</span>
+        </div>
+        <div class="showcase-card-preview-stage">
+          <div style="width: 90%; height: 34px; background: rgba(11, 22, 44, 0.94); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 8px; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; overflow: hidden; position: relative;">
+            <div style="position: absolute; top: 0; left: 50%; transform: translateX(-50%); color: #38BDF8; font-size: 9px; font-weight: 900;">▼</div>
+            <span style="font-size: 9px; color: #64748B; font-weight: 700;">340°</span>
+            <span style="font-size: 9px; color: #64748B; font-weight: 700;">350°</span>
+            <span style="font-size: 11px; color: #38BDF8; font-weight: 900;">N</span>
+            <span style="font-size: 9px; color: #64748B; font-weight: 700;">10°</span>
+            <span style="font-size: 9px; color: #64748B; font-weight: 700;">20°</span>
+            <span id="previewTapeDigitalChip" style="background: #1475EE; color: #FFF; font-size: 9px; font-weight: 900; padding: 2px 5px; border-radius: 4px;">357° N</span>
+          </div>
+        </div>
+        <div class="showcase-card-desc">
+          Full horizontal heading ribbon centered at the top of the map. Displays continuous compass graduations with center active index.
+        </div>
+        <button class="showcase-card-btn" id="btnApplyCardTape" style="background: rgba(255,255,255,0.1);"><span>Select Design</span></button>
+      </div>
+    </div>
+  </section>
+
   <script>
     // State management for interactive prototype
     let leftPanelOpen = true;
@@ -1634,10 +2154,86 @@
       document.getElementById("panelAlongVal").innerText = "+" + along + " mm";
     }
 
-    // ─── HEADING STATE & COMPASS TAPE LOGIC ───
+    // ─── HEADING STATE & COMPASS LOGIC ───
     let currentHeading = 357;
     let headingTapeVisible = true;
+    let activeCompassStyle = "rose"; // 'rose' | 'disc' | 'arc' | 'tape'
     const pxPerDeg = 4; // 4px per degree in tape
+
+    function selectCompassStyle(style) {
+      activeCompassStyle = style;
+
+      const roseEl = document.getElementById("compassStyleRose");
+      const discEl = document.getElementById("compassStyleDisc");
+      const arcEl = document.getElementById("compassStyleArc");
+      const tapeBar = document.getElementById("headingDegreeTapeBar");
+
+      if (roseEl) roseEl.style.display = "none";
+      if (discEl) discEl.style.display = "none";
+      if (arcEl) arcEl.style.display = "none";
+
+      if (style === "rose") {
+        if (roseEl) roseEl.style.display = "flex";
+      } else if (style === "disc") {
+        if (discEl) discEl.style.display = "flex";
+      } else if (style === "arc") {
+        if (arcEl) arcEl.style.display = "flex";
+      } else if (style === "tape") {
+        if (roseEl) roseEl.style.display = "flex"; // Keep subtle dial
+        if (tapeBar) tapeBar.classList.remove("hidden");
+      }
+
+      // Update toolbar segmented button states
+      const buttons = {
+        rose: document.getElementById("btnStyleRose"),
+        disc: document.getElementById("btnStyleDisc"),
+        arc: document.getElementById("btnStyleArc"),
+        tape: document.getElementById("btnStyleTape")
+      };
+      Object.keys(buttons).forEach(key => {
+        if (buttons[key]) {
+          if (key === style) buttons[key].classList.add("active");
+          else buttons[key].classList.remove("active");
+        }
+      });
+
+      // Update showcase cards selected state
+      const cards = {
+        rose: document.getElementById("cardStyleRose"),
+        disc: document.getElementById("cardStyleDisc"),
+        arc: document.getElementById("cardStyleArc"),
+        tape: document.getElementById("cardStyleTape")
+      };
+      const cardBtns = {
+        rose: document.getElementById("btnApplyCardRose"),
+        disc: document.getElementById("btnApplyCardDisc"),
+        arc: document.getElementById("btnApplyCardArc"),
+        tape: document.getElementById("btnApplyCardTape")
+      };
+      Object.keys(cards).forEach(key => {
+        if (cards[key]) {
+          if (key === style) {
+            cards[key].classList.add("selected");
+            if (cardBtns[key]) {
+              cardBtns[key].innerHTML = "<span>✓ Active on Map</span>";
+              cardBtns[key].style.background = "#10B981";
+            }
+          } else {
+            cards[key].classList.remove("selected");
+            if (cardBtns[key]) {
+              cardBtns[key].innerHTML = "<span>Select Design</span>";
+              cardBtns[key].style.background = "rgba(255,255,255,0.1)";
+            }
+          }
+        }
+      });
+    }
+
+    function cycleCompassStyle() {
+      const order = ["rose", "disc", "arc"];
+      const nextIdx = (order.indexOf(activeCompassStyle) + 1) % order.length;
+      selectCompassStyle(order[nextIdx]);
+    }
 
     function initHeadingTape() {
       const track = document.getElementById("tapeTrack");
@@ -1677,35 +2273,69 @@
       const cardinal = getCardinal(currentHeading);
       const rounded = Math.round(currentHeading);
 
-      // 1. Update Home Screen Heading HUD Pill (Matching screenshot exactly)
-      const needle = document.getElementById("homeHeadingNeedle");
-      if (needle) needle.style.transform = `rotate(${rounded}deg)`;
-      const valEl = document.getElementById("homeHeadingVal");
-      if (valEl) valEl.innerText = `${rounded}°`;
-      const dirEl = document.getElementById("homeHeadingDirText");
-      if (dirEl) dirEl.innerText = cardinal;
+      // 1. STYLE A: Aero Rose Capsule
+      const roseNeedle = document.getElementById("roseNeedleSvg");
+      if (roseNeedle) roseNeedle.style.transform = `rotate(${rounded}deg)`;
+      const previewRoseNeedle = document.getElementById("previewRoseNeedle");
+      if (previewRoseNeedle) previewRoseNeedle.style.transform = `rotate(${rounded}deg)`;
+      const roseDeg = document.getElementById("roseDegVal");
+      if (roseDeg) roseDeg.innerText = `${rounded}°`;
+      const previewRoseDeg = document.getElementById("previewRoseDegVal");
+      if (previewRoseDeg) previewRoseDeg.innerText = `${rounded}°`;
+      const roseDir = document.getElementById("roseDirChip");
+      if (roseDir) roseDir.innerText = cardinal;
+      const previewRoseDir = document.getElementById("previewRoseDirChip");
+      if (previewRoseDir) previewRoseDir.innerText = cardinal;
 
-      // 2. Update Heading Ribbon / Tape Bar
+      // 2. STYLE B: Circular Halo Disc (Ring rotates opposite to heading so top index reads correctly)
+      const discRing = document.getElementById("discRoseRing");
+      if (discRing) discRing.style.transform = `rotate(${-rounded}deg)`;
+      const previewDiscRing = document.getElementById("previewDiscRing");
+      if (previewDiscRing) previewDiscRing.style.transform = `rotate(${-rounded}deg)`;
+      const discDeg = document.getElementById("discCenterDeg");
+      if (discDeg) discDeg.innerText = `${rounded}°`;
+      const previewDiscDeg = document.getElementById("previewDiscDegVal");
+      if (previewDiscDeg) previewDiscDeg.innerText = `${rounded}°`;
+      const discDir = document.getElementById("discCenterDir");
+      if (discDir) discDir.innerText = cardinal;
+      const previewDiscDir = document.getElementById("previewDiscDirChip");
+      if (previewDiscDir) previewDiscDir.innerText = cardinal;
+
+      // 3. STYLE C: Arc Horizon
+      const arcNeedle = document.getElementById("arcNeedleGroup");
+      if (arcNeedle) arcNeedle.style.transform = `rotate(${rounded}deg)`;
+      const arcDeg = document.getElementById("arcDegVal");
+      if (arcDeg) arcDeg.innerText = `${rounded}°`;
+      const previewArcDeg = document.getElementById("previewArcDegVal");
+      if (previewArcDeg) previewArcDeg.innerText = `${rounded}°`;
+      const arcDir = document.getElementById("arcDirText");
+      if (arcDir) arcDir.innerText = cardinal;
+      const previewArcDir = document.getElementById("previewArcDirChip");
+      if (previewArcDir) previewArcDir.innerText = cardinal;
+
+      // 4. STYLE D: Heading Ribbon / Tape Bar
       const track = document.getElementById("tapeTrack");
-      if (track) {
-        track.style.transform = `translateX(${-currentHeading * pxPerDeg}px)`;
-      }
+      if (track) track.style.transform = `translateX(${-currentHeading * pxPerDeg}px)`;
       const digitalChip = document.getElementById("headingDigitalChip");
       if (digitalChip) digitalChip.innerText = `${rounded}° ${cardinal}`;
+      const previewTapeChip = document.getElementById("previewTapeDigitalChip");
+      if (previewTapeChip) previewTapeChip.innerText = `${rounded}° ${cardinal}`;
 
-      // 3. Update Toolbar Controls
+      // 5. Showcase Active Tag
+      const showcaseDeg = document.getElementById("showcaseActiveDeg");
+      if (showcaseDeg) showcaseDeg.innerText = `${rounded}° ${cardinal}`;
+
+      // 6. Toolbar Slider & Readout
       const slider = document.getElementById("headingSlider");
       if (slider && Number(slider.value) !== rounded) slider.value = rounded;
       const sliderReadout = document.getElementById("sliderHeadingReadout");
       if (sliderReadout) sliderReadout.innerText = `${rounded}° ${cardinal}`;
 
-      // 4. Update Rover Marker Orientation on Simulated Map
+      // 7. Rover Marker Orientation on Map Canvas
       const roverIcon = document.querySelector(".rover-icon-wrap");
-      if (roverIcon) {
-        roverIcon.style.transform = `rotate(${rounded}deg)`;
-      }
+      if (roverIcon) roverIcon.style.transform = `rotate(${rounded}deg)`;
 
-      // 5. Update Diagnostics Panel heading card if present
+      // 8. Diagnostics Panel
       const diagHeadingVal = document.querySelector("#rightCompactPanel .detail-card:nth-child(2) .detail-val");
       if (diagHeadingVal) {
         diagHeadingVal.innerHTML = `${currentHeading.toFixed(1)}° <span style="font-size: 11px; color: var(--sky-cyan);">${cardinal}</span>`;
@@ -1732,13 +2362,11 @@
       }
     }
 
-    function toggleHeadingTheme() {
-      const pill = document.getElementById("homeHeadingHudPill");
-      if (pill) pill.classList.toggle("dark");
-    }
-
     // Initialize heading ribbon tape on load
-    window.addEventListener("DOMContentLoaded", initHeadingTape);
+    window.addEventListener("DOMContentLoaded", () => {
+      initHeadingTape();
+      selectCompassStyle("rose");
+    });
   </script>
 </body>
 </html>
