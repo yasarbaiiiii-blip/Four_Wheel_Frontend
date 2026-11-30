@@ -3122,13 +3122,12 @@ export default function MissionReportScreen({
     resetVerifiedProgress();
     setSocketPointResults(EMPTY_POINT_RESULTS);
     setPreviousMissionData(null);
-    setBackendMissionState((prev: MissionRuntimeState | null) => {
-      const next = prev
-        ? { ...prev, point_results: {}, run_end: undefined }
-        : null;
-      backendMissionRef.current = next;
-      return next;
-    });
+    const currentBackendMission = backendMissionRef.current;
+    const nextBackendMission = currentBackendMission
+      ? { ...currentBackendMission, point_results: {}, run_end: undefined }
+      : null;
+    backendMissionRef.current = nextBackendMission;
+    setBackendMissionState(nextBackendMission);
     // Do not let terminal rows from the prior mission bridge into a new run.
     previousReportStatusMapRef.current = null;
 
