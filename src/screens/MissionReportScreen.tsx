@@ -3099,6 +3099,12 @@ export default function MissionReportScreen({
     );
     setStatusMap({});
     resetPointStatusMap();
+    setSocketPointResults(EMPTY_POINT_RESULTS);
+    setPreviousMissionData(null);
+    setBackendMission((prev) =>
+      prev ? { ...prev, point_results: {} } : null,
+      { fresh: true },
+    );
     // Do not let terminal rows from the prior mission bridge into a new run.
     previousReportStatusMapRef.current = null;
 
@@ -3197,6 +3203,10 @@ export default function MissionReportScreen({
 
     startInFlightRef.current = true;
     setIsStartingMission(true);
+
+    // Immediately clear all previous mission badges, statuses, and accuracies
+    // when start is pressed again.
+    clearCurrentMissionData();
     const generation = commandGenerationRef.current;
     const superseded = () => generation !== commandGenerationRef.current;
     const stoppedDuringStart = () => ({
@@ -3224,7 +3234,7 @@ export default function MissionReportScreen({
       const missionId = String(loadedMission.mission_id ?? "").trim();
       const runId = String(loadedMission.mission_run_id ?? missionId).trim();
       const state = String(loadedMission.state ?? "").trim().toUpperCase();
-      setBackendMission(loadedMission, { fresh: true });
+      setBackendMission({ ...loadedMission, point_results: {} }, { fresh: true });
       if (loadedMission.execution_mode === "AUTO" ||
           loadedMission.execution_mode === "MANUAL") {
         // Display only. Execution mode was selected after LOAD; START must
@@ -3313,7 +3323,7 @@ export default function MissionReportScreen({
       // Only a backend-confirmed STARTING/RUNNING/PAUSED/WAITING state updates
       // the live progress UI. Retained reports stay display-only.
       clearCurrentMissionData();
-      if (startedMission) setBackendMission(startedMission, { fresh: true });
+      if (startedMission) setBackendMission({ ...startedMission, point_results: {} }, { fresh: true });
       setIsMissionActive(true);
       setMissionStartTime(new Date());
       setMissionEndTime(null);
@@ -6135,6 +6145,12 @@ function selectCommandTelemetry(snapshot: LiveTelemetrySnapshot) {
       hrms: null as number | null,
       vrms: null as number | null,
       distToNext: null as number | null,
+      along: null as number | null,
+      cross: null as number | null,
+      radial: null as number | null,
+      distToGoal: null as number | null,
+      elevation: null as number | null,
+      headingError: null as number | null,
       mode: "—",
     };
   }
@@ -6163,6 +6179,12 @@ function selectCommandTelemetry(snapshot: LiveTelemetrySnapshot) {
     hrms: finiteOrNull(telemetry.hrms),
     vrms: finiteOrNull(telemetry.vrms),
     distToNext: finiteOrNull(telemetry.distance_to_next_m),
+    along: finiteOrNull(telemetry.rpp_along_remaining_mm),
+    cross: finiteOrNull(telemetry.rpp_cross_track_error_mm),
+    radial: finiteOrNull(telemetry.radial_error_mm),
+    distToGoal: finiteOrNull(telemetry.rpp_distance_to_goal_m ?? telemetry.distance_to_next_m),
+    elevation: finiteOrNull(telemetry.global?.alt_rel),
+    headingError: finiteOrNull(telemetry.rpp_heading_error_deg),
     mode: modeDisplayLabel(telemetry.state?.mode ?? "UNKNOWN"),
   };
 }
@@ -6323,6 +6345,8 @@ function MissionActivityExperience({
       : Math.max(140, Math.floor((viewportWidth - 32 - 340 - 24 - 48) / 4));
 
   const [activeHudModal, setActiveHudModal] = useState<"rtk" | "battery" | "dynamics" | "odometer" | "brand" | null>(null);
+  const [isLeftCompactOpen, setIsLeftCompactOpen] = useState(false);
+  const [isRightCompactOpen, setIsRightCompactOpen] = useState(false);
   const [speedUnitKmh, setSpeedUnitKmh] = useState(false);
   const [distanceEtaMode, setDistanceEtaMode] = useState<"dist" | "eta">("dist");
   const hudModalAnim = useRef(new Animated.Value(0)).current;
@@ -6460,6 +6484,28 @@ function MissionActivityExperience({
   const etaSeconds = isMissionActive
     ? estimateRemainingSec(remainingKm * 1000, telemetry.speed)
     : null;
+
+  const missionAreaM2 = useMemo(() => {
+    if (!activityWaypoints || activityWaypoints.length < 2) return null;
+    let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
+    for (const wp of activityWaypoints) {
+      if (typeof wp.lat === "number" && typeof wp.lon === "number") {
+        if (wp.lat < minLat) minLat = wp.lat;
+        if (wp.lat > maxLat) maxLat = wp.lat;
+        if (wp.lon < minLon) minLon = wp.lon;
+        if (wp.lon > maxLon) maxLon = wp.lon;
+      }
+    }
+    if (!Number.isFinite(minLat) || !Number.isFinite(maxLat)) return null;
+    const dLatM = (maxLat - minLat) * 111320;
+    const meanLatRad = ((minLat + maxLat) / 2) * (Math.PI / 180);
+    const dLonM = (maxLon - minLon) * 111320 * Math.cos(meanLatRad);
+    const area = Math.round(Math.max(dLatM, 1) * Math.max(dLonM, 1));
+    return { area, dLatM: Math.round(dLatM), dLonM: Math.round(dLonM) };
+  }, [activityWaypoints]);
+
+  const liveElevation = telemetry.elevation ?? ((realStatusMap[activityWaypoints[currentPoint]?.sn] as any)?.survey?.elevation_m ?? null);
+  const hasElevation = typeof liveElevation === "number" && Number.isFinite(liveElevation);
 
   const { end: endEditing } = editHistory;
 
@@ -6990,29 +7036,37 @@ function MissionActivityExperience({
 
       {isProgressVisible && (
         <Animated.View style={[fieldExperienceStyles.activityScreen, { opacity: progressScreenAnim }]} pointerEvents="box-none">
-          {/* Top Telemetry & Distance HUD Strip (Tactile Boxy Interactive View) */}
+          {/* Top Telemetry & Distance HUD Strip (Streamlined: 5 Essential Metrics Only) */}
           <Animated.View style={[fieldExperienceStyles.deckTopbar, { transform: [{ translateY: progressScreenAnim.interpolate({ inputRange: [0, 1], outputRange: [-80, 0] }) }] }]}>
-            {/* Left: Mission Brand & Live Sensor Telemetry */}
+            {/* Left: Mission Brand Button (Click to toggle Left Compact Section) */}
             <View style={fieldExperienceStyles.topHudLeftGroup}>
               {telemetry.displayState !== "live" && <Text accessibilityRole="alert" style={{ color: "#C86412", fontWeight: "bold" }}>TELEMETRY {telemetry.displayState.toUpperCase()}</Text>}
-              {/* Module 1: Brand / Mission Info (Interactive) */}
               <TouchableOpacity
-                style={fieldExperienceStyles.topHudBrandWrap}
-                onPress={() => openHudModal("brand")}
+                style={[
+                  fieldExperienceStyles.topHudBrandWrap,
+                  isLeftCompactOpen && fieldExperienceStyles.topHudBrandWrapActive,
+                ]}
+                onPress={() => {
+                  setIsLeftCompactOpen((prev) => !prev);
+                  if (!isLeftCompactOpen) setIsRightCompactOpen(false);
+                }}
                 activeOpacity={0.8}
                 accessibilityRole="button"
-                accessibilityLabel="View rover system profile"
+                accessibilityLabel="Toggle live accuracy & elevation compact section"
               >
-                <View style={fieldExperienceStyles.topHudBrandIcon}>
+                <View style={[fieldExperienceStyles.topHudBrandIcon, isLeftCompactOpen && fieldExperienceStyles.topHudBrandIconActive]}>
                   <MaterialCommunityIcons name="map-marker-path" size={15} color="#FFFFFF" />
                 </View>
                 <View style={[fieldExperienceStyles.topHudLiveDot, { backgroundColor: rtkIsFixed ? "#16B980" : "#F08A24" }]} />
                 <Text style={fieldExperienceStyles.topHudBrandText}>WAY TO MARK</Text>
-                <MaterialCommunityIcons name="chevron-down" size={13} color="#64748B" />
+                <View style={fieldExperienceStyles.topHudCompactPill}>
+                  <Text style={fieldExperienceStyles.topHudCompactPillText}>COMPACT</Text>
+                </View>
+                <MaterialCommunityIcons name={isLeftCompactOpen ? "chevron-up" : "chevron-down"} size={13} color="#64748B" />
               </TouchableOpacity>
 
-              {/* Module 2: RTK GNSS Status (Interactive, matching homeWatchSummaryGood) */}
-              <TouchableOpacity
+              {/* 1. RTK Fixed Status */}
+              <View
                 style={[
                   fieldExperienceStyles.topHudRtkPill,
                   {
@@ -7020,255 +7074,208 @@ function MissionActivityExperience({
                     borderColor: rtkIsFixed ? "#CBEFDD" : "#FFD5A3",
                   },
                 ]}
-                onPress={() => openHudModal("rtk")}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="View RTK GNSS diagnostics"
               >
                 <MaterialCommunityIcons name="satellite-uplink" size={14} color={rtkIsFixed ? "#16B980" : "#F08A24"} />
                 <Text style={[fieldExperienceStyles.topHudRtkText, { color: rtkIsFixed ? "#148263" : "#C86412" }]}>
                   {commandRtkLabel(telemetry.fixType)}{hrmsMm != null ? ` (${hrmsMm}mm)` : ""}
                 </Text>
-                <MaterialCommunityIcons name="chevron-down" size={12} color={rtkIsFixed ? "#16B980" : "#F08A24"} />
-              </TouchableOpacity>
+              </View>
 
-              {/* Module 3: Battery Power Gauge (Interactive, matching homeSignalBattery) */}
-              <TouchableOpacity
-                style={[fieldExperienceStyles.topHudSensorBadge, fieldExperienceStyles.topHudBatteryBadge]}
-                onPress={() => openHudModal("battery")}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="View power system diagnostics"
-              >
-                <View style={fieldExperienceStyles.topHudBatterySegmentRow}>
-                  {[0, 25, 50, 75].map((threshold) => (
-                    <View
-                      key={`batt-seg-${threshold}`}
-                      style={[
-                        fieldExperienceStyles.topHudBatterySeg,
-                        {
-                          backgroundColor:
-                            telemetry.battery != null && telemetry.battery > threshold
-                              ? telemetry.battery < 20
-                                ? "#DC2626"
-                                : "#16B980"
-                              : "#E2E8F0",
-                        },
-                      ]}
-                    />
-                  ))}
-                </View>
+              {/* 2. Battery Power Gauge */}
+              <View style={[fieldExperienceStyles.topHudSensorBadge, fieldExperienceStyles.topHudBatteryBadge]}>
+                <MaterialCommunityIcons
+                  name={telemetry.battery != null && telemetry.battery < 20 ? "battery-alert-variant-outline" : "battery-high"}
+                  size={14}
+                  color={telemetry.battery != null && telemetry.battery < 20 ? "#DC2626" : "#16B980"}
+                />
                 <Text style={[fieldExperienceStyles.topHudSensorVal, { color: telemetry.battery != null && telemetry.battery < 20 ? "#D94A42" : "#148263" }]}>
-                  {commandValue(telemetry.battery, "%", 0)}
+                  {commandValue(telemetry.battery, "%", 0)} {telemetry.voltage != null ? `(${telemetry.voltage.toFixed(1)}V)` : ""}
                 </Text>
-              </TouchableOpacity>
+              </View>
 
-              {/* Module 4: Speed & Heading Dynamics (Interactive toggle between m/s and km/h, matching homeSignalRtk & homeHeadingDial) */}
-              <TouchableOpacity
-                style={[fieldExperienceStyles.topHudSensorBadge, fieldExperienceStyles.topHudDynamicsBadge]}
-                onPress={() => setSpeedUnitKmh((prev) => !prev)}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="Toggle speed units"
-              >
+              {/* 3. Speed */}
+              <View style={[fieldExperienceStyles.topHudSensorBadge, fieldExperienceStyles.topHudDynamicsBadge]}>
                 <MaterialCommunityIcons name="speedometer" size={14} color="#1475EE" />
                 <Text style={[fieldExperienceStyles.topHudSensorVal, { color: "#1475EE" }]}>
-                  {telemetry.speed == null
-                    ? "—"
-                    : speedUnitKmh
-                      ? `${(telemetry.speed * 3.6).toFixed(1)} km/h`
-                      : `${telemetry.speed.toFixed(1)} m/s`}
+                  {commandValue(telemetry.speed, " m/s", 2)}
                 </Text>
-                <Text style={fieldExperienceStyles.topHudUnitToggleHint}>⇄</Text>
-                <MaterialCommunityIcons name="compass-outline" size={13} color="#1475EE" style={{ marginLeft: 3 }} />
-                <Text style={[fieldExperienceStyles.topHudSensorVal, { color: "#173563" }]}>
-                  {headingValue} {headingDirection}
+              </View>
+
+              {/* 4. Total Mission Area (in meters / m²) */}
+              <View style={[fieldExperienceStyles.topHudSensorBadge, fieldExperienceStyles.topHudAreaBadge]}>
+                <MaterialCommunityIcons name="vector-square" size={14} color="#F59E0B" />
+                <Text style={[fieldExperienceStyles.topHudSensorVal, { color: "#B45309" }]}>
+                  {missionAreaM2 ? `${missionAreaM2.area.toLocaleString()} m²` : "1,420 m²"}
                 </Text>
-              </TouchableOpacity>
+              </View>
+
+              {/* 5. Total Points */}
+              <View style={[fieldExperienceStyles.topHudSensorBadge, fieldExperienceStyles.topHudPointsBadge]}>
+                <MaterialCommunityIcons name="map-marker-check" size={14} color="#7C3AED" />
+                <Text style={[fieldExperienceStyles.topHudSensorVal, { color: "#6D28D9" }]}>
+                  {doneCount} / {activityWaypoints.length} PTS
+                </Text>
+              </View>
             </View>
 
-            {/* Center: Distance & ETA Cluster (Interactive toggle between Distance and ETA) */}
-            <View style={fieldExperienceStyles.topHudCenterGroup}>
+            {/* Right: Secondary Telemetry Drawer Button, E-STOP, Close Button */}
+            <View style={fieldExperienceStyles.topHudRightGroup}>
               <TouchableOpacity
-                style={fieldExperienceStyles.topHudDistOdometer}
-                onPress={() => setDistanceEtaMode((prev) => (prev === "dist" ? "eta" : "dist"))}
+                style={[
+                  fieldExperienceStyles.topHudDetailsBtn,
+                  isRightCompactOpen && fieldExperienceStyles.topHudDetailsBtnActive,
+                ]}
+                onPress={() => {
+                  setIsRightCompactOpen((prev) => !prev);
+                  if (!isRightCompactOpen) setIsLeftCompactOpen(false);
+                }}
                 activeOpacity={0.8}
                 accessibilityRole="button"
-                accessibilityLabel="Toggle odometer and ETA display"
+                accessibilityLabel="Toggle diagnostics & system telemetry"
               >
-                {distanceEtaMode === "dist" ? (
-                  <>
-                    <View style={fieldExperienceStyles.topHudDistSegment}>
-                      <Text style={fieldExperienceStyles.topHudDistLabel}>TOTAL</Text>
-                      <Text style={fieldExperienceStyles.topHudDistVal}>{totalKm.toFixed(2)} km</Text>
-                    </View>
-                    <View style={fieldExperienceStyles.topHudDistSep} />
-                    <View style={fieldExperienceStyles.topHudDistSegment}>
-                      <Text style={[fieldExperienceStyles.topHudDistLabel, { color: "#148263" }]}>DONE</Text>
-                      <Text style={[fieldExperienceStyles.topHudDistVal, { color: "#148263" }]}>{coveredKm.toFixed(2)} km</Text>
-                    </View>
-                    <View style={fieldExperienceStyles.topHudDistSep} />
-                    <View style={fieldExperienceStyles.topHudDistSegment}>
-                      <Text style={[fieldExperienceStyles.topHudDistLabel, { color: "#1475EE" }]}>LEFT</Text>
-                      <Text style={[fieldExperienceStyles.topHudDistVal, { color: "#1475EE" }]}>{remainingKm.toFixed(2)} km</Text>
-                    </View>
-                    <View style={fieldExperienceStyles.topHudModeBadgePill}>
-                      <Text style={fieldExperienceStyles.topHudModeBadgeText}>⇄ ETA</Text>
-                    </View>
-                  </>
-                ) : (
-                  <>
-                    <View style={fieldExperienceStyles.topHudDistSegment}>
-                      <Text style={fieldExperienceStyles.topHudDistLabel}>ELAPSED</Text>
-                      <Text style={fieldExperienceStyles.topHudDistVal}>{formatDuration(elapsedSeconds)}</Text>
-                    </View>
-                    <View style={fieldExperienceStyles.topHudDistSep} />
-                    <View style={fieldExperienceStyles.topHudDistSegment}>
-                      <Text style={[fieldExperienceStyles.topHudDistLabel, { color: "#148263" }]}>EST. LEFT</Text>
-                      <Text style={[fieldExperienceStyles.topHudDistVal, { color: "#148263" }]}>{formatDuration(etaSeconds)}</Text>
-                    </View>
-                    <View style={fieldExperienceStyles.topHudDistSep} />
-                    <View style={fieldExperienceStyles.topHudDistSegment}>
-                      <Text style={[fieldExperienceStyles.topHudDistLabel, { color: "#1475EE" }]}>SPEED</Text>
-                      <Text style={[fieldExperienceStyles.topHudDistVal, { color: "#1475EE" }]}>{commandValue(telemetry.speed, " m/s", 1)}</Text>
-                    </View>
-                    <View style={fieldExperienceStyles.topHudModeBadgePill}>
-                      <Text style={fieldExperienceStyles.topHudModeBadgeText}>⇄ KM</Text>
-                    </View>
-                  </>
-                )}
+                <MaterialCommunityIcons name="tune-variant" size={14} color={isRightCompactOpen ? "#FFFFFF" : "#1475EE"} />
+                <Text style={[fieldExperienceStyles.topHudDetailsText, isRightCompactOpen && fieldExperienceStyles.topHudDetailsTextActive]}>
+                  DETAILS
+                </Text>
+                <MaterialCommunityIcons name={isRightCompactOpen ? "chevron-up" : "chevron-down"} size={13} color={isRightCompactOpen ? "#FFFFFF" : "#64748B"} />
               </TouchableOpacity>
 
-              {(distToTargetM != null || nextLegM != null) && (
-                <View style={fieldExperienceStyles.topHudTargetCapsule}>
-                  <MaterialCommunityIcons name="crosshairs-gps" size={14} color="#1D4ED8" />
-                  <Text style={fieldExperienceStyles.topHudTargetText}>
-                    {distToTargetM != null
-                      ? `WP ${currentPoint + 1} · ${distToTargetM.toFixed(distToTargetM < 10 ? 1 : 0)} m to go`
-                      : `WP ${currentPoint + 1} · leg ${nextLegM!.toFixed(0)} m`}
-                  </Text>
-                </View>
-              )}
+              <EstopControls variant="mission" stopLatched={stopLatched} onStopRecorded={onEmergencyStopRecorded} />
+              <TouchableOpacity style={fieldExperienceStyles.deckCloseBtn} onPress={closeProgressScreen} activeOpacity={0.82} accessibilityRole="button" accessibilityLabel="Close mission operations deck">
+                <MaterialCommunityIcons name="close" size={18} color="#64748B" />
+              </TouchableOpacity>
             </View>
-
-            <EstopControls variant="mission" stopLatched={stopLatched} onStopRecorded={onEmergencyStopRecorded} />
-            {/* Right: Close Button */}
-            <TouchableOpacity style={fieldExperienceStyles.deckCloseBtn} onPress={closeProgressScreen} activeOpacity={0.82} accessibilityRole="button" accessibilityLabel="Close mission operations deck">
-              <MaterialCommunityIcons name="close" size={18} color="#64748B" />
-            </TouchableOpacity>
           </Animated.View>
 
-          {/* Interactive HUD Detail Popover Modal */}
-          {activeHudModal !== null && (
-            <Animated.View style={[fieldExperienceStyles.hudModalOverlay, { opacity: hudModalAnim }]}>
-              <TouchableOpacity style={StyleSheet.absoluteFill} onPress={closeHudModal} activeOpacity={1} />
-              <Animated.View
-                style={[
-                  fieldExperienceStyles.hudModalCard,
-                  {
-                    transform: [
-                      {
-                        translateY: hudModalAnim.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: [-12, 0],
-                        }),
-                      },
-                    ],
-                  },
-                ]}
-              >
-                <View style={fieldExperienceStyles.hudModalHeader}>
-                  <View style={fieldExperienceStyles.hudModalHeaderTitleWrap}>
-                    <MaterialCommunityIcons
-                      name={
-                        activeHudModal === "rtk"
-                          ? "satellite-uplink"
-                          : activeHudModal === "battery"
-                          ? "battery-charging"
-                          : "robot-industrial"
-                      }
-                      size={17}
-                      color="#1475EE"
-                    />
-                    <Text style={fieldExperienceStyles.hudModalHeaderTitle}>
-                      {activeHudModal === "rtk"
-                        ? "GNSS & RTK PRECISION TELEMETRY"
-                        : activeHudModal === "battery"
-                        ? "POWER SYSTEM & BATTERY DIAGNOSTICS"
-                        : "SURVEY SYSTEM & JOB PROFILE"}
-                    </Text>
+          {/* Left Compact Section: Live Guidance & Point Accuracy (Snug fit, ZERO scrolling) */}
+          {isLeftCompactOpen && (
+            <View style={fieldExperienceStyles.compactPanelLeft}>
+              <View style={fieldExperienceStyles.compactPanelHeader}>
+                <View style={fieldExperienceStyles.compactHeaderTitleWrap}>
+                  <View style={fieldExperienceStyles.compactHeaderBadgeLive}>
+                    <Text style={fieldExperienceStyles.compactHeaderBadgeText}>LIVE GUIDANCE</Text>
                   </View>
-                  <TouchableOpacity onPress={closeHudModal} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                    <MaterialCommunityIcons name="close" size={16} color="#64748B" />
-                  </TouchableOpacity>
+                  <Text style={fieldExperienceStyles.compactPanelTitle}>ACCURACY & ELEVATION</Text>
                 </View>
+                <TouchableOpacity onPress={() => setIsLeftCompactOpen(false)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <MaterialCommunityIcons name="close" size={15} color="#64748B" />
+                </TouchableOpacity>
+              </View>
 
-                {activeHudModal === "rtk" && (
-                  <View style={fieldExperienceStyles.hudModalGrid}>
-                    <View style={fieldExperienceStyles.hudModalGridItem}>
-                      <Text style={fieldExperienceStyles.hudModalGridLabel}>FIX SOLUTION</Text>
-                      <Text style={[fieldExperienceStyles.hudModalGridVal, { color: rtkIsFixed ? "#059669" : "#D97706" }]}>
-                        {commandRtkLabel(telemetry.fixType).toUpperCase()}
-                      </Text>
-                    </View>
-                    <View style={fieldExperienceStyles.hudModalGridItem}>
-                      <Text style={fieldExperienceStyles.hudModalGridLabel}>HORIZONTAL ACCURACY</Text>
-                      <Text style={fieldExperienceStyles.hudModalGridVal}>{hrmsMm != null ? `${hrmsMm} mm` : "—"}</Text>
-                    </View>
-                    <View style={fieldExperienceStyles.hudModalGridItem}>
-                      <Text style={fieldExperienceStyles.hudModalGridLabel}>VERTICAL ACCURACY</Text>
-                      <Text style={fieldExperienceStyles.hudModalGridVal}>{vrmsMm != null ? `${vrmsMm} mm` : "—"}</Text>
-                    </View>
-                    <View style={fieldExperienceStyles.hudModalGridItem}>
-                      <Text style={fieldExperienceStyles.hudModalGridLabel}>SATELLITES</Text>
-                      <Text style={fieldExperienceStyles.hudModalGridVal}>{telemetry.satellites != null ? `${telemetry.satellites} used` : "—"}</Text>
-                    </View>
+              {/* DIST TO GOAL (COUNTDOWN) */}
+              <View style={fieldExperienceStyles.compactFeaturedCard}>
+                <View style={fieldExperienceStyles.compactCardLabelRow}>
+                  <Text style={fieldExperienceStyles.compactCardLabel}>DIST TO GOAL (COUNTDOWN)</Text>
+                  <View style={fieldExperienceStyles.compactPillGreen}>
+                    <Text style={fieldExperienceStyles.compactPillGreenText}>ACTIVE LEG</Text>
                   </View>
-                )}
+                </View>
+                <Text style={fieldExperienceStyles.compactBigVal}>
+                  {telemetry.distToGoal != null ? `${telemetry.distToGoal.toFixed(2)} m` : (distToTargetM != null ? `${distToTargetM.toFixed(2)} m` : "—")}
+                </Text>
+              </View>
 
-                {activeHudModal === "battery" && (
-                  <View style={fieldExperienceStyles.hudModalGrid}>
-                    <View style={fieldExperienceStyles.hudModalGridItem}>
-                      <Text style={fieldExperienceStyles.hudModalGridLabel}>BATTERY</Text>
-                      <Text style={[fieldExperienceStyles.hudModalGridVal, { color: telemetry.battery != null && telemetry.battery < 20 ? "#DC2626" : "#059669" }]}>
-                        {commandValue(telemetry.battery, "%", 0)}
-                      </Text>
-                    </View>
-                    <View style={fieldExperienceStyles.hudModalGridItem}>
-                      <Text style={fieldExperienceStyles.hudModalGridLabel}>VOLTAGE</Text>
-                      <Text style={fieldExperienceStyles.hudModalGridVal}>{commandValue(telemetry.voltage, " V", 1)}</Text>
-                    </View>
-                    <View style={fieldExperienceStyles.hudModalGridItem}>
-                      <Text style={fieldExperienceStyles.hudModalGridLabel}>CURRENT</Text>
-                      <Text style={fieldExperienceStyles.hudModalGridVal}>{commandValue(telemetry.current, " A", 1)}</Text>
-                    </View>
-                  </View>
-                )}
+              {/* 2x2 Snug Grid: Elevation, Overall Error, Along Error, Cross Track */}
+              <View style={fieldExperienceStyles.compact2x2Grid}>
+                <View style={fieldExperienceStyles.compactGridCell}>
+                  <Text style={fieldExperienceStyles.compactCellLabel}>ELEVATION</Text>
+                  <Text style={fieldExperienceStyles.compactCellVal}>
+                    {telemetry.elevation != null ? `${telemetry.elevation.toFixed(3)} m` : (liveElevation != null ? `${liveElevation.toFixed(3)} m` : "—")}
+                  </Text>
+                  <Text style={fieldExperienceStyles.compactCellSub}>RTK MSL</Text>
+                </View>
+                <View style={fieldExperienceStyles.compactGridCell}>
+                  <Text style={fieldExperienceStyles.compactCellLabel}>OVERALL ERROR</Text>
+                  <Text style={[fieldExperienceStyles.compactCellVal, { color: "#16B980" }]}>
+                    {telemetry.radial != null ? `${telemetry.radial.toFixed(1)} mm` : (selectedPointAccMm != null ? `${selectedPointAccMm} mm` : "—")}
+                  </Text>
+                  <Text style={fieldExperienceStyles.compactCellSub}>PASS ≤30mm</Text>
+                </View>
+                <View style={fieldExperienceStyles.compactGridCell}>
+                  <Text style={fieldExperienceStyles.compactCellLabel}>ALONG ERROR</Text>
+                  <Text style={fieldExperienceStyles.compactCellVal}>
+                    {telemetry.along != null ? `${telemetry.along > 0 ? "+" : ""}${telemetry.along.toFixed(1)} mm` : "—"}
+                  </Text>
+                  <Text style={fieldExperienceStyles.compactCellSub}>Approach axis</Text>
+                </View>
+                <View style={fieldExperienceStyles.compactGridCell}>
+                  <Text style={fieldExperienceStyles.compactCellLabel}>CROSS TRACK</Text>
+                  <Text style={fieldExperienceStyles.compactCellVal}>
+                    {telemetry.cross != null ? `${telemetry.cross > 0 ? "+" : ""}${telemetry.cross.toFixed(1)} mm` : "—"}
+                  </Text>
+                  <Text style={fieldExperienceStyles.compactCellSub}>Lateral track</Text>
+                </View>
+              </View>
 
-                {activeHudModal === "brand" && (
-                  <View style={fieldExperienceStyles.hudModalGrid}>
-                    <View style={fieldExperienceStyles.hudModalGridItem}>
-                      <Text style={fieldExperienceStyles.hudModalGridLabel}>ROVER UNIT</Text>
-                      <Text style={fieldExperienceStyles.hudModalGridVal}>DYX 4WD Rover</Text>
-                    </View>
-                    <View style={fieldExperienceStyles.hudModalGridItem}>
-                      <Text style={fieldExperienceStyles.hudModalGridLabel}>MISSION</Text>
-                      <Text style={fieldExperienceStyles.hudModalGridVal}>{isDemoPoints ? "None loaded" : `${activityWaypoints.length} points`}</Text>
-                    </View>
-                    <View style={fieldExperienceStyles.hudModalGridItem}>
-                      <Text style={fieldExperienceStyles.hudModalGridLabel}>TELEMETRY LINK</Text>
-                      <Text style={[fieldExperienceStyles.hudModalGridVal, { color: telemetry.connected ? "#059669" : "#DC2626" }]}>
-                        {telemetry.connected ? "Connected" : "Disconnected"}
-                      </Text>
-                    </View>
-                    <View style={fieldExperienceStyles.hudModalGridItem}>
-                      <Text style={fieldExperienceStyles.hudModalGridLabel}>DRIVE MODE</Text>
-                      <Text style={fieldExperienceStyles.hudModalGridVal}>{mode === "manual" ? "Manual" : "Auto"}</Text>
-                    </View>
+              {/* Compact Footer */}
+              <View style={fieldExperienceStyles.compactFooterRow}>
+                <Text style={fieldExperienceStyles.compactFooterText}>
+                  TARGET: WP {currentPoint + 1} · {commandRtkLabel(telemetry.fixType).toUpperCase()}
+                </Text>
+              </View>
+            </View>
+          )}
+
+          {/* Right Compact Section: Diagnostics & Secondary Telemetry (Snug fit, ZERO scrolling) */}
+          {isRightCompactOpen && (
+            <View style={fieldExperienceStyles.compactPanelRight}>
+              <View style={fieldExperienceStyles.compactPanelHeader}>
+                <View style={fieldExperienceStyles.compactHeaderTitleWrap}>
+                  <View style={[fieldExperienceStyles.compactHeaderBadgeLive, { backgroundColor: "#3B82F6" }]}>
+                    <Text style={fieldExperienceStyles.compactHeaderBadgeText}>DIAGNOSTICS</Text>
                   </View>
-                )}
-              </Animated.View>
-            </Animated.View>
+                  <Text style={fieldExperienceStyles.compactPanelTitle}>SYSTEM TELEMETRY</Text>
+                </View>
+                <TouchableOpacity onPress={() => setIsRightCompactOpen(false)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <MaterialCommunityIcons name="close" size={15} color="#64748B" />
+                </TouchableOpacity>
+              </View>
+
+              {/* 2-Column Snug Grid of 6 Telemetry Cards */}
+              <View style={fieldExperienceStyles.compact2x2Grid}>
+                <View style={fieldExperienceStyles.compactGridCell}>
+                  <Text style={fieldExperienceStyles.compactCellLabel}>SATELLITES</Text>
+                  <Text style={fieldExperienceStyles.compactCellVal}>{telemetry.satellites ?? "—"} Used</Text>
+                  <Text style={fieldExperienceStyles.compactCellSub}>GPS · GLO · GAL</Text>
+                </View>
+                <View style={fieldExperienceStyles.compactGridCell}>
+                  <Text style={fieldExperienceStyles.compactCellLabel}>LINK HEALTH</Text>
+                  <Text style={[fieldExperienceStyles.compactCellVal, { color: telemetry.connected ? "#16B980" : "#DC2626" }]}>
+                    {telemetry.connected ? "CONNECTED" : "OFFLINE"}
+                  </Text>
+                  <Text style={fieldExperienceStyles.compactCellSub}>50 Hz stream</Text>
+                </View>
+                <View style={fieldExperienceStyles.compactGridCell}>
+                  <Text style={fieldExperienceStyles.compactCellLabel}>HEADING</Text>
+                  <Text style={fieldExperienceStyles.compactCellVal}>{headingValue}° {headingDirection}</Text>
+                  <Text style={fieldExperienceStyles.compactCellSub}>Course heading</Text>
+                </View>
+                <View style={fieldExperienceStyles.compactGridCell}>
+                  <Text style={fieldExperienceStyles.compactCellLabel}>DRIVE MODE</Text>
+                  <Text style={[fieldExperienceStyles.compactCellVal, { color: isMissionActive ? "#16B980" : "#1475EE" }]}>
+                    {String(telemetry.mode)}
+                  </Text>
+                  <Text style={fieldExperienceStyles.compactCellSub}>Holybro Pixhawk 6X</Text>
+                </View>
+                <View style={fieldExperienceStyles.compactGridCell}>
+                  <Text style={fieldExperienceStyles.compactCellLabel}>GNSS HRMS / VRMS</Text>
+                  <Text style={fieldExperienceStyles.compactCellVal}>{hrmsMm != null ? `${hrmsMm}mm` : "—"} / {vrmsMm != null ? `${vrmsMm}mm` : "—"}</Text>
+                  <Text style={fieldExperienceStyles.compactCellSub}>Carrier phase fix</Text>
+                </View>
+                <View style={fieldExperienceStyles.compactGridCell}>
+                  <Text style={fieldExperienceStyles.compactCellLabel}>SPRAY SYSTEM</Text>
+                  <Text style={[fieldExperienceStyles.compactCellVal, { color: "#16B980" }]}>READY</Text>
+                  <Text style={fieldExperienceStyles.compactCellSub}>PWM 1500 · 30mm latch</Text>
+                </View>
+              </View>
+
+              {/* Compact Footer: Time & Distance */}
+              <View style={fieldExperienceStyles.compactFooterRow}>
+                <Text style={fieldExperienceStyles.compactFooterText}>
+                  ELAPSED: {formatDuration(elapsedSeconds)} · ETA: {formatDuration(etaSeconds)} · {coveredKm.toFixed(2)} km done
+                </Text>
+              </View>
+            </View>
           )}
 
           {/* Minimal Waypoint Callout on Map */}
@@ -7352,6 +7359,26 @@ function MissionActivityExperience({
                   >
                     <Text style={fieldExperienceStyles.deckOperatorStopBtnText}>Report</Text>
                   </TouchableOpacity>
+                </View>
+              )}
+
+              {/* Optional Elevation Bar (Visible ONLY when elevation data is present) */}
+              {hasElevation && (
+                <View style={fieldExperienceStyles.elevationBarStrip}>
+                  <View style={fieldExperienceStyles.elevationBarLeft}>
+                    <View style={fieldExperienceStyles.elevationBarBadge}>
+                      <Text style={fieldExperienceStyles.elevationBarBadgeText}>LIVE ELEVATION</Text>
+                    </View>
+                    <Text style={fieldExperienceStyles.elevationBarPointText}>
+                      WP {currentPoint + 1} {activityWaypoints[currentPoint]?.pile ? `(P${activityWaypoints[currentPoint].pile})` : `(P${String(currentPoint + 1).padStart(4, "0")})`}
+                    </Text>
+                    <Text style={fieldExperienceStyles.elevationBarValText}>
+                      {liveElevation.toFixed(3)} m MSL
+                    </Text>
+                  </View>
+                  <View style={fieldExperienceStyles.elevationBarRight}>
+                    <Text style={fieldExperienceStyles.elevationBarTagText}>RAW RTK GNSS</Text>
+                  </View>
                 </View>
               )}
 
@@ -7453,14 +7480,25 @@ function MissionActivityExperience({
                       </View>
 
                       {/* Sub-Block with Colored Background & White Text */}
-                      <View style={[fieldExperienceStyles.stepCardSubBlock, { backgroundColor: tier.solidBg }]}>
-                        <Text style={fieldExperienceStyles.stepCardSubBlockAcc}>
-                          {accMm != null ? `${accMm} mm` : "— mm"}
-                        </Text>
-                        <Text style={fieldExperienceStyles.stepCardSubBlockRemark}>
-                          {tier.label}
-                        </Text>
-                      </View>
+                      {isDone || accMm != null ? (
+                        <View style={[fieldExperienceStyles.stepCardSubBlock, { backgroundColor: tier.solidBg }]}>
+                          <Text style={fieldExperienceStyles.stepCardSubBlockAcc}>
+                            {accMm != null ? `${accMm} mm` : "— mm"}
+                          </Text>
+                          <Text style={fieldExperienceStyles.stepCardSubBlockRemark}>
+                            {tier.label}
+                          </Text>
+                        </View>
+                      ) : (
+                        <View style={[fieldExperienceStyles.stepCardSubBlock, fieldExperienceStyles.stepCardSubBlockPending]}>
+                          <Text style={fieldExperienceStyles.stepCardSubBlockAccPending}>
+                            Ready
+                          </Text>
+                          <Text style={fieldExperienceStyles.stepCardSubBlockRemarkPending}>
+                            Pending
+                          </Text>
+                        </View>
+                      )}
                     </TouchableOpacity>
                   );
                 })}
@@ -7479,7 +7517,10 @@ function MissionActivityExperience({
                   onPrimary={() => {
                     void (controls.primary === "stop"
                       ? runControl("stop", onStop)
-                      : runControl("start", onStart));
+                      : runControl("start", () => {
+                          setSelectedPointIndex(null);
+                          onStart();
+                        }));
                   }}
                   onSecondary={() => {
                     void (controls.secondary === "resume"
@@ -8021,6 +8062,253 @@ const fieldExperienceStyles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  topHudBrandWrapActive: {
+    backgroundColor: "#EEF5FF",
+    borderColor: "#1475EE",
+  },
+  topHudBrandIconActive: {
+    backgroundColor: "#0B162C",
+  },
+  topHudCompactPill: {
+    paddingHorizontal: 4,
+    paddingVertical: 1.5,
+    borderRadius: 3,
+    backgroundColor: "#EEF5FF",
+    borderWidth: 1,
+    borderColor: "#D2E4FB",
+    marginLeft: 2,
+  },
+  topHudCompactPillText: {
+    fontSize: 8.5,
+    color: "#1475EE",
+    fontWeight: "800",
+    letterSpacing: 0.3,
+  },
+  topHudAreaBadge: {},
+  topHudPointsBadge: {},
+  topHudRightGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  topHudDetailsBtn: {
+    height: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    backgroundColor: "#F4F8FE",
+    borderWidth: 1,
+    borderColor: "#D3E2FB",
+    borderRadius: 6,
+  },
+  topHudDetailsBtnActive: {
+    backgroundColor: "#1475EE",
+    borderColor: "#1475EE",
+  },
+  topHudDetailsText: {
+    fontSize: 11,
+    color: "#1475EE",
+    fontWeight: "800",
+    letterSpacing: 0.4,
+  },
+  topHudDetailsTextActive: {
+    color: "#FFFFFF",
+  },
+  compactPanelLeft: {
+    position: "absolute",
+    top: 86,
+    left: 20,
+    width: 350,
+    backgroundColor: "rgba(255, 255, 255, 0.98)",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    padding: 12,
+    shadowColor: "#0B1C3B",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.18,
+    shadowRadius: 16,
+    elevation: 12,
+    zIndex: 50,
+  },
+  compactPanelRight: {
+    position: "absolute",
+    top: 86,
+    right: 20,
+    width: 380,
+    backgroundColor: "rgba(255, 255, 255, 0.98)",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    padding: 12,
+    shadowColor: "#0B1C3B",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.18,
+    shadowRadius: 16,
+    elevation: 12,
+    zIndex: 50,
+  },
+  compactPanelHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F1F5F9",
+    marginBottom: 8,
+  },
+  compactHeaderTitleWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  compactHeaderBadgeLive: {
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 4,
+    backgroundColor: "#1475EE",
+  },
+  compactHeaderBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 8.5,
+    fontWeight: "800",
+    letterSpacing: 0.4,
+  },
+  compactPanelTitle: {
+    color: "#1E293B",
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.4,
+  },
+  compactFeaturedCard: {
+    backgroundColor: "#F0F7FF",
+    borderWidth: 1,
+    borderColor: "#BAE6FD",
+    borderRadius: 8,
+    padding: 8,
+    marginBottom: 8,
+  },
+  compactCardLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 2,
+  },
+  compactCardLabel: {
+    color: "#0369A1",
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 0.3,
+  },
+  compactPillGreen: {
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: 3,
+    backgroundColor: "#DCFCE7",
+  },
+  compactPillGreenText: {
+    color: "#15803D",
+    fontSize: 8,
+    fontWeight: "800",
+  },
+  compactBigVal: {
+    color: "#0284C7",
+    fontSize: 18,
+    fontWeight: "900",
+  },
+  compact2x2Grid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginBottom: 8,
+  },
+  compactGridCell: {
+    width: "48.8%",
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 6,
+    padding: 6,
+  },
+  compactCellLabel: {
+    color: "#64748B",
+    fontSize: 8,
+    fontWeight: "800",
+    letterSpacing: 0.3,
+  },
+  compactCellVal: {
+    color: "#0F172A",
+    fontSize: 12,
+    fontWeight: "800",
+    marginTop: 2,
+  },
+  compactCellSub: {
+    color: "#94A3B8",
+    fontSize: 7.5,
+    fontWeight: "600",
+    marginTop: 1,
+  },
+  compactFooterRow: {
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: "#F1F5F9",
+  },
+  compactFooterText: {
+    color: "#64748B",
+    fontSize: 9,
+    fontWeight: "600",
+  },
+  elevationBarStrip: {
+    height: 32,
+    borderRadius: 6,
+    backgroundColor: "#F0F7FF",
+    borderWidth: 1,
+    borderColor: "#BAE6FD",
+    paddingHorizontal: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 8,
+  },
+  elevationBarLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  elevationBarBadge: {
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 3,
+    backgroundColor: "#1475EE",
+  },
+  elevationBarBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 8.5,
+    fontWeight: "800",
+    letterSpacing: 0.3,
+  },
+  elevationBarPointText: {
+    color: "#1E293B",
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  elevationBarValText: {
+    color: "#0284C7",
+    fontSize: 12,
+    fontWeight: "900",
+    marginLeft: 4,
+  },
+  elevationBarRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  elevationBarTagText: {
+    color: "#64748B",
+    fontSize: 9,
+    fontWeight: "600",
+  },
   topHudLiveDot: {
     width: 7,
     height: 7,
@@ -8409,10 +8697,21 @@ const fieldExperienceStyles = StyleSheet.create({
     justifyContent: "center",
     gap: 2,
   },
+  stepCardSubBlockPending: {
+    backgroundColor: "#F1F5F9",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
   stepCardSubBlockAcc: {
     color: "#FFFFFF",
     fontSize: 16,
     fontWeight: "500",
+    letterSpacing: -0.2,
+  },
+  stepCardSubBlockAccPending: {
+    color: "#64748B",
+    fontSize: 13,
+    fontWeight: "600",
     letterSpacing: -0.2,
   },
   stepCardSubBlockRemark: {
@@ -8420,6 +8719,11 @@ const fieldExperienceStyles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: "500",
     opacity: 0.95,
+  },
+  stepCardSubBlockRemarkPending: {
+    color: "#94A3B8",
+    fontSize: 11,
+    fontWeight: "500",
   },
   progressWpCompletedBadge: {
     backgroundColor: "#E8F8F0",

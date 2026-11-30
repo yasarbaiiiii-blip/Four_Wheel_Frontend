@@ -116,6 +116,8 @@ export interface RawGnssSurveySnapshot {
   along_track_error_mm?: number | null;
   cross_track_error_mm?: number | null;
   radial_error_mm?: number | null;
+  /** Elevation where the rover stopped: raw RTK altitude above mean sea level (m). null = not measured. */
+  elevation_m?: number | null;
 
   fix_type?: number | null;
   satellites?: number | null;

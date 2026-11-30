@@ -168,8 +168,9 @@ describe("formatRawGnssAccuracyCells (Along / Cross / Overall = RAW GNSS)", () =
         along_track_error_mm: 12.34,
         cross_track_error_mm: -7.25,
         radial_error_mm: 14.31,
+        elevation_m: 12.345,
       }),
-    ).toEqual({ along: "+12.3 mm", cross: "-7.3 mm", overall: "14.3 mm" });
+    ).toEqual({ along: "+12.3 mm", cross: "-7.3 mm", overall: "14.3 mm", elevation: "12.345 m" });
   });
 
   test("zero is unsigned", () => {
@@ -179,8 +180,9 @@ describe("formatRawGnssAccuracyCells (Along / Cross / Overall = RAW GNSS)", () =
         along_track_error_mm: 0,
         cross_track_error_mm: 0,
         radial_error_mm: 0,
+        elevation_m: 0,
       }),
-    ).toEqual({ along: "0.0 mm", cross: "0.0 mm", overall: "0.0 mm" });
+    ).toEqual({ along: "0.0 mm", cross: "0.0 mm", overall: "0.0 mm", elevation: "0.000 m" });
   });
 
   test.each([
@@ -192,6 +194,7 @@ describe("formatRawGnssAccuracyCells (Along / Cross / Overall = RAW GNSS)", () =
       along: RAW_GNSS_UNAVAILABLE,
       cross: RAW_GNSS_UNAVAILABLE,
       overall: RAW_GNSS_UNAVAILABLE,
+      elevation: RAW_GNSS_UNAVAILABLE,
     });
   });
 
@@ -202,6 +205,7 @@ describe("formatRawGnssAccuracyCells (Along / Cross / Overall = RAW GNSS)", () =
       along: RAW_GNSS_UNAVAILABLE,
       cross: RAW_GNSS_UNAVAILABLE,
       overall: "21.0 mm",
+      elevation: RAW_GNSS_UNAVAILABLE,
     });
   });
 
@@ -216,6 +220,7 @@ describe("formatRawGnssAccuracyCells (Along / Cross / Overall = RAW GNSS)", () =
       along: RAW_GNSS_UNAVAILABLE,
       cross: RAW_GNSS_UNAVAILABLE,
       overall: RAW_GNSS_UNAVAILABLE,
+      elevation: RAW_GNSS_UNAVAILABLE,
     });
   });
 
@@ -228,6 +233,15 @@ describe("formatRawGnssAccuracyCells (Along / Cross / Overall = RAW GNSS)", () =
     const c = { ...a, survey: { ...a.survey, along_track_error_mm: 5 } };
     expect(markingPointStatusRevision(a)).not.toBe(markingPointStatusRevision(b));
     expect(markingPointStatusRevision(a)).not.toBe(markingPointStatusRevision(c));
+  });
+
+  test("revision changes when only raw GNSS elevation changes", () => {
+    const a = {
+      status: "completed",
+      survey: { available: true, along_track_error_mm: 1, cross_track_error_mm: 2, radial_error_mm: 3, elevation_m: 10 },
+    };
+    const b = { ...a, survey: { ...a.survey, elevation_m: 11 } };
+    expect(markingPointStatusRevision(a)).not.toBe(markingPointStatusRevision(b));
   });
 
   test("revision ignores the (no longer displayed) remark", () => {

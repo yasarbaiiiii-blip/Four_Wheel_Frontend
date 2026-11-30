@@ -196,6 +196,7 @@ const WaypointRow = React.memo(
         <Text style={rawGnssCellStyle}>{rawGnss.along}</Text>
         <Text style={rawGnssCellStyle}>{rawGnss.cross}</Text>
         <Text style={rawGnssCellStyle}>{rawGnss.overall}</Text>
+        <Text style={rawGnssCellStyle}>{rawGnss.elevation}</Text>
       </View>
     );
   },
@@ -453,6 +454,15 @@ export const WaypointsTable = React.memo<Props>(
                 ]}
               >
                 OVERALL (RAW GNSS)
+              </Text>
+              <Text
+                style={[
+                  styles.headerCell,
+                  styles.colRawGnss,
+                  embedded && styles.headerCellEmbedded,
+                ]}
+              >
+                ELEVATION (m)
               </Text>
             </View>
 

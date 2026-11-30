@@ -18,6 +18,7 @@ export type MarkingPointSurvey = {
   along_track_error_mm?: number | null;
   cross_track_error_mm?: number | null;
   radial_error_mm?: number | null;
+  elevation_m?: number | null;
   reason?: string | null;
 } | null;
 
@@ -59,6 +60,7 @@ export type RawGnssAccuracyCells = {
   along: string;
   cross: string;
   overall: string;
+  elevation: string;
 };
 
 function formatSignedMm(value: number | null): string {
@@ -73,8 +75,12 @@ function formatUnsignedMm(value: number | null): string {
     : `${value.toFixed(1)} mm`;
 }
 
+function formatElevationM(value: number | null): string {
+  return value === null ? RAW_GNSS_UNAVAILABLE : `${value.toFixed(3)} m`;
+}
+
 /**
- * Raw GNSS Along / Cross / Overall cells for the Mission Report table and
+ * Raw GNSS Along / Cross / Overall / Elevation cells for the Mission Report table and
  * exports. DISPLAY ONLY: copies the backend survey-truth values; nothing is
  * computed here, and RPP values are never substituted when raw GNSS is
  * unavailable for a point.
@@ -87,12 +93,14 @@ export function formatRawGnssAccuracyCells(
       along: RAW_GNSS_UNAVAILABLE,
       cross: RAW_GNSS_UNAVAILABLE,
       overall: RAW_GNSS_UNAVAILABLE,
+      elevation: RAW_GNSS_UNAVAILABLE,
     };
   }
   return {
     along: formatSignedMm(finiteNumber(survey.along_track_error_mm)),
     cross: formatSignedMm(finiteNumber(survey.cross_track_error_mm)),
     overall: formatUnsignedMm(finiteNumber(survey.radial_error_mm)),
+    elevation: formatElevationM(finiteNumber(survey.elevation_m)),
   };
 }
 
@@ -103,6 +111,7 @@ export function markingPointStatusRevision(
   const radial = finiteNumber(survey?.radial_error_mm);
   const along = finiteNumber(survey?.along_track_error_mm);
   const cross = finiteNumber(survey?.cross_track_error_mm);
+  const elevation = finiteNumber(survey?.elevation_m);
 
   // Only displayed fields belong here (remark is no longer shown).
   return [
@@ -112,6 +121,7 @@ export function markingPointStatusRevision(
     radial === null ? "" : String(radial),
     along === null ? "" : String(along),
     cross === null ? "" : String(cross),
+    elevation === null ? "" : String(elevation),
     String(survey?.reason ?? ""),
   ].join("|");
 }

@@ -240,3 +240,43 @@ test("authoring layers retain their source options and visual styles", () => {
     style: { textField: "{sequence}", textAnchor: "center" },
   });
 });
+
+test("mission trajectory layer always exports an anchor with id `${layerId}-centre` for waypoint aboveLayerID", () => {
+  const shape = { type: "FeatureCollection" as const, features: [] };
+  let testRenderer: ReturnType<typeof TestRenderer.create>;
+  act(() => {
+    testRenderer = TestRenderer.create(
+      <>
+        <NativeTrajectoryLayer
+          sourceId="generated-trajectory"
+          layerId="generated-trajectory-line"
+          shape={shape}
+          variant="mission"
+        />
+        <NativeWaypointLayer
+          sourceId="mission-points"
+          layerId="mission-points-layer"
+          shape={shape}
+          variant="mission"
+          aboveLayerID="generated-trajectory-line-centre"
+        />
+      </>
+    );
+  });
+
+  const lines = testRenderer!.root.findAllByType("LineLayer");
+  const lineIds = lines.map((l: any) => l.props.id);
+  expect(lineIds).toContain("generated-trajectory-line-centre");
+
+  const circles = testRenderer!.root.findAllByType("CircleLayer");
+  const glow = circles.find((c: any) => c.props.id === "mission-points-layer-glow");
+  expect(glow).toBeDefined();
+  expect(glow?.props.aboveLayerID).toBe("generated-trajectory-line-centre");
+
+  const symbol = testRenderer!.root.findByType("SymbolLayer");
+  expect(symbol.props.id).toBe("mission-points-layer-sequence");
+  expect(symbol.props.aboveLayerID).toBe("mission-points-layer");
+  expect(symbol.props.style.textField).toBe("{sequence}");
+
+  act(() => testRenderer!.unmount());
+});
