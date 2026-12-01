@@ -38,7 +38,7 @@ import {
   Alert,
 } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import Svg, { Circle } from "react-native-svg";
+import Svg, { Circle, Line } from "react-native-svg";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { colors } from "../theme/colors";
 import { Toast } from "../components/shared/Toast";
@@ -6473,10 +6473,81 @@ function MissionActivityExperience({
   const headingRotation = typeof telemetry.heading === "number" && Number.isFinite(telemetry.heading)
     ? ((telemetry.heading % 360) + 360) % 360
     : 0;
-  const headingValue = typeof telemetry.heading === "number" && Number.isFinite(telemetry.heading)
-    ? `${Math.round(headingRotation)}°`
+  const roundedHeading = typeof telemetry.heading === "number" && Number.isFinite(telemetry.heading)
+    ? Math.round(headingRotation)
+    : null;
+  const headingValue = roundedHeading != null
+    ? `${roundedHeading}°`
     : "—";
   const headingDirection = commandHeadingDirection(telemetry.heading);
+
+  const cardinalLock = roundedHeading != null
+    ? (roundedHeading >= 358 || roundedHeading <= 2
+        ? "north"
+        : roundedHeading >= 88 && roundedHeading <= 92
+        ? "east"
+        : roundedHeading >= 178 && roundedHeading <= 182
+        ? "south"
+        : roundedHeading >= 268 && roundedHeading <= 272
+        ? "west"
+        : null)
+    : null;
+
+  const cardinalTheme = useMemo(() => {
+    if (cardinalLock === "north") {
+      return {
+        badgeBg: "#10B981",
+        badgeTextColor: "#FFFFFF",
+        badgeText: "N",
+        needleColor: "#10B981",
+        cardBorderColor: "#10B981",
+        dialBorderColor: "#10B981",
+        dialTickActive: "north" as const,
+      };
+    }
+    if (cardinalLock === "east") {
+      return {
+        badgeBg: "#0EA5E9",
+        badgeTextColor: "#FFFFFF",
+        badgeText: "E",
+        needleColor: "#0EA5E9",
+        cardBorderColor: "#0EA5E9",
+        dialBorderColor: "#0EA5E9",
+        dialTickActive: "east" as const,
+      };
+    }
+    if (cardinalLock === "south") {
+      return {
+        badgeBg: "#F59E0B",
+        badgeTextColor: "#000000",
+        badgeText: "S",
+        needleColor: "#F59E0B",
+        cardBorderColor: "#F59E0B",
+        dialBorderColor: "#F59E0B",
+        dialTickActive: "south" as const,
+      };
+    }
+    if (cardinalLock === "west") {
+      return {
+        badgeBg: "#8B5CF6",
+        badgeTextColor: "#FFFFFF",
+        badgeText: "W",
+        needleColor: "#8B5CF6",
+        cardBorderColor: "#8B5CF6",
+        dialBorderColor: "#8B5CF6",
+        dialTickActive: "west" as const,
+      };
+    }
+    return {
+      badgeBg: isLightHeader ? "#1475EE" : "rgba(255, 255, 255, 0.12)",
+      badgeTextColor: "#FFFFFF",
+      badgeText: headingDirection || "N",
+      needleColor: isLightHeader ? "#1475EE" : "#38BDF8",
+      cardBorderColor: isLightHeader ? "#DCE6F2" : "rgba(255, 255, 255, 0.16)",
+      dialBorderColor: isLightHeader ? "#CFE0FC" : "rgba(255, 255, 255, 0.16)",
+      dialTickActive: null,
+    };
+  }, [cardinalLock, headingDirection, isLightHeader]);
   const progressPct = progress.pct;
   const doneCount = progress.done;
   const nextWp = activityWaypoints[currentPoint] || activityWaypoints[0];
@@ -6962,19 +7033,85 @@ function MissionActivityExperience({
         </View>
         <View style={[fieldExperienceStyles.homeControls, !isLightHeader && fieldExperienceStyles.homeControlsDark]}><EstopControls variant="mission" stopLatched={stopLatched} onStopRecorded={onEmergencyStopRecorded} /><TouchableOpacity style={[fieldExperienceStyles.homeControl, fieldExperienceStyles.homeThemeButton, !isLightHeader && fieldExperienceStyles.homeThemeButtonDark]} onPress={() => setIsLightHeader((value) => !value)} accessibilityRole="button" accessibilityLabel="Toggle light and dark top bar"><MaterialCommunityIcons name={isLightHeader ? "weather-night" : "white-balance-sunny"} size={19} color="#FFFFFF" /><Text style={fieldExperienceStyles.homeControlLabel}>THEME</Text></TouchableOpacity><TouchableOpacity style={[fieldExperienceStyles.homeControl, fieldExperienceStyles.homeSettingsButton, !isLightHeader && fieldExperienceStyles.homeControlDark]} onPress={() => setShowSettings(true)} accessibilityRole="button" accessibilityLabel="Open settings"><MaterialCommunityIcons name="tune-variant" size={19} color={isLightHeader ? "#173563" : "#F8FAFC"} /><Text style={[fieldExperienceStyles.homeSettingsLabel, !isLightHeader && fieldExperienceStyles.homeSettingsLabelDark]}>SETTINGS</Text></TouchableOpacity></View>
       </View>
-      {/* Compact Modern Heading HUD Pill */}
-      <View style={fieldExperienceStyles.homeHeadingCard}>
-        <View style={fieldExperienceStyles.homeHeadingDial}>
+      {/* Compact Modern Heading HUD Pill (Compass Dial + Degree + Cardinal Badge) */}
+      <View
+        style={[
+          fieldExperienceStyles.homeHeadingCard,
+          !isLightHeader && fieldExperienceStyles.homeHeadingCardDark,
+          { borderColor: cardinalTheme.cardBorderColor },
+        ]}
+      >
+        <View
+          style={[
+            fieldExperienceStyles.homeHeadingDial,
+            !isLightHeader && fieldExperienceStyles.homeHeadingDialDark,
+            { borderColor: cardinalTheme.dialBorderColor },
+          ]}
+        >
+          <Svg width={24} height={24} viewBox="0 0 24 24" style={StyleSheet.absoluteFillObject}>
+            <Circle
+              cx={12}
+              cy={12}
+              r={10.5}
+              fill="none"
+              stroke={isLightHeader ? "rgba(15, 43, 72, 0.08)" : "rgba(255, 255, 255, 0.12)"}
+              strokeWidth={1}
+            />
+            {/* North Tick */}
+            <Line
+              x1={12}
+              y1={2}
+              x2={12}
+              y2={4.2}
+              stroke={cardinalTheme.dialTickActive === "north" ? "#10B981" : (isLightHeader ? "#0F2B48" : "#FFFFFF")}
+              strokeWidth={1.4}
+              strokeLinecap="round"
+            />
+            {/* East Tick */}
+            <Line
+              x1={22}
+              y1={12}
+              x2={19.8}
+              y2={12}
+              stroke={cardinalTheme.dialTickActive === "east" ? "#0EA5E9" : (isLightHeader ? "rgba(15, 43, 72, 0.3)" : "rgba(255, 255, 255, 0.3)")}
+              strokeWidth={1}
+              strokeLinecap="round"
+            />
+            {/* South Tick */}
+            <Line
+              x1={12}
+              y1={22}
+              x2={12}
+              y2={19.8}
+              stroke={cardinalTheme.dialTickActive === "south" ? "#F59E0B" : (isLightHeader ? "rgba(15, 43, 72, 0.3)" : "rgba(255, 255, 255, 0.3)")}
+              strokeWidth={1}
+              strokeLinecap="round"
+            />
+            {/* West Tick */}
+            <Line
+              x1={2}
+              y1={12}
+              x2={4.2}
+              y2={12}
+              stroke={cardinalTheme.dialTickActive === "west" ? "#8B5CF6" : (isLightHeader ? "rgba(15, 43, 72, 0.3)" : "rgba(255, 255, 255, 0.3)")}
+              strokeWidth={1}
+              strokeLinecap="round"
+            />
+          </Svg>
           <MaterialCommunityIcons
             name="navigation"
             size={13}
-            color="#1475EE"
+            color={cardinalTheme.needleColor}
             style={{ transform: [{ rotate: `${headingRotation}deg` }] }}
           />
         </View>
-        <Text style={fieldExperienceStyles.homeHeadingValue}>{headingValue}</Text>
-        <View style={fieldExperienceStyles.homeHeadingDirBadge}>
-          <Text style={fieldExperienceStyles.homeHeadingDirText}>{headingDirection}</Text>
+        <Text style={[fieldExperienceStyles.homeHeadingValue, !isLightHeader && fieldExperienceStyles.homeHeadingValueDark]}>
+          {headingValue}
+        </Text>
+        <View style={[fieldExperienceStyles.homeHeadingDirBadge, { backgroundColor: cardinalTheme.badgeBg }]}>
+          <Text style={[fieldExperienceStyles.homeHeadingDirText, { color: cardinalTheme.badgeTextColor }]}>
+            {cardinalTheme.badgeText}
+          </Text>
         </View>
       </View>
 
@@ -8004,13 +8141,62 @@ const fieldExperienceStyles = StyleSheet.create({
   missionToolGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 12, marginTop: 14 }, missionToolTile: { width: "48.6%", height: 62, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 9, borderRadius: 16, backgroundColor: "#F7FAFF", borderWidth: 1, borderColor: "#D5E3F5", shadowColor: "#315987", shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 6, elevation: 3 }, missionToolTilePrimary: { backgroundColor: "#1475EE", borderColor: "#1475EE", shadowColor: "#1475EE", shadowOpacity: 0.28, shadowRadius: 9, elevation: 5 }, missionToolTileDisabled: { backgroundColor: "#F3F6FA", borderColor: "#E0E7F0", shadowOpacity: 0, elevation: 0 }, missionToolTileClear: { backgroundColor: "#FFF7F5", borderColor: "#FFD9D2" }, missionToolTileText: { color: "#315987", fontSize: 13, fontWeight: "900", letterSpacing: 0.1 }, missionToolTileTextDisabled: { color: "#9BAABD" }, missionToolTilePrimaryText: { color: "#FFFFFF", fontSize: 13, fontWeight: "900", letterSpacing: 0.1 }, missionToolTileClearText: { color: "#D94A42", fontSize: 11, fontWeight: "900", letterSpacing: 0.1 },
   uploadMissionOnly: { height: 58, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 11, borderRadius: 14, backgroundColor: "#1475EE", shadowColor: "#1475EE", shadowOpacity: 0.24, shadowRadius: 8, elevation: 3 }, uploadMissionOnlyIcon: { width: 36, height: 36, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.18)" }, uploadMissionOnlyTitle: { color: "#FFFFFF", fontSize: 13, fontWeight: "900" }, uploadMissionOnlySub: { color: "#DCEBFF", fontSize: 10, fontWeight: "600", marginTop: 2 },
   missionTools: { height: 58, flexDirection: "row", gap: 8, marginBottom: 12 }, missionTool: { flex: 1, alignItems: "center", justifyContent: "center", gap: 4, borderRadius: 12, backgroundColor: "#F4F8FE", borderWidth: 1, borderColor: "#DCE8F7" }, missionToolPrimary: { backgroundColor: "#1475EE", borderColor: "#1475EE", shadowColor: "#1475EE", shadowOpacity: 0.22, shadowRadius: 6, elevation: 3 }, missionToolText: { color: "#315987", fontSize: 9, fontWeight: "900" }, missionToolPrimaryText: { color: "#FFFFFF", fontSize: 9, fontWeight: "900" },
-  homeHeadingCard: { position: "absolute", top: 76, left: 16, height: 34, flexDirection: "row", alignItems: "center", gap: 7, paddingLeft: 5, paddingRight: 9, borderRadius: 17, backgroundColor: "rgba(255,255,255,0.95)", borderWidth: 1, borderColor: "#DCE6F2", shadowColor: "#0F172A", shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 6, elevation: 4, zIndex: 22 },
-  homeHeadingDial: { width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "#EBF3FE", borderWidth: 1, borderColor: "#CFE0FC" },
+  homeHeadingCard: {
+    position: "absolute",
+    top: 76,
+    left: 16,
+    height: 34,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingLeft: 4,
+    paddingRight: 8,
+    borderRadius: 17,
+    backgroundColor: "rgba(255,255,255,0.95)",
+    borderWidth: 1.5,
+    borderColor: "#DCE6F2",
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    elevation: 4,
+    zIndex: 22,
+  },
+  homeHeadingCardDark: {
+    backgroundColor: "rgba(11, 19, 43, 0.92)",
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    shadowColor: "#000000",
+    shadowOpacity: 0.3,
+  },
+  homeHeadingDial: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#EBF3FE",
+    borderWidth: 1,
+    borderColor: "#CFE0FC",
+    position: "relative",
+  },
+  homeHeadingDialDark: {
+    backgroundColor: "rgba(15, 30, 58, 0.8)",
+    borderColor: "rgba(255, 255, 255, 0.16)",
+  },
   homeHeadingLabel: { color: "#7183A1", fontSize: 8, fontWeight: "900", letterSpacing: 0.7, marginTop: 1 },
   homeHeadingValue: { color: "#0F2B48", fontSize: 14, fontWeight: "900", letterSpacing: -0.3 },
+  homeHeadingValueDark: { color: "#FFFFFF" },
   homeHeadingTextGroup: { justifyContent: "center" },
   homeHeadingSubRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 1 },
-  homeHeadingDirBadge: { backgroundColor: "#1475EE", paddingHorizontal: 5, paddingVertical: 1.5, borderRadius: 6 },
+  homeHeadingDirBadge: {
+    backgroundColor: "#1475EE",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    minWidth: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   homeHeadingDirText: { color: "#FFFFFF", fontSize: 9, fontWeight: "900", letterSpacing: 0.5 },
   pointsPanelChangesBadge: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#FEF3C7", borderWidth: 1, borderColor: "#FCD34D", paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, alignSelf: "center" },
   pointsPanelChangesText: { color: "#B45309", fontSize: 11, fontWeight: "800", letterSpacing: 0.2 },
