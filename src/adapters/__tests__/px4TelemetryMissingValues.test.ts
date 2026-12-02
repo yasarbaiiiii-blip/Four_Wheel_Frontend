@@ -1,4 +1,9 @@
-import { fcuConnectedFromHealth, isPx4Payload, toRoverTelemetry } from "../px4TelemetryAdapter";
+import {
+  fcuConnectedFromHealth,
+  isPx4Payload,
+  toRoverTelemetry,
+  toTelemetryEnvelopeFromRoverData,
+} from "../px4TelemetryAdapter";
 import { rtkStatusToEnvelope } from "../px4RtkStatusAdapter";
 import { unwrapRtkStatus } from "../rtkControlAdapter";
 
@@ -28,6 +33,21 @@ describe("toRoverTelemetry reported and missing values", () => {
     expect(telemetry.battery.percentage).toBe(80);
     expect(telemetry.attitude?.yaw_deg).toBe(87.5);
     expect(telemetry.state.mode).toBe("OFFBOARD");
+  });
+
+  it("accepts every backend VRMS alias and normalizes millimetres to metres", () => {
+    expect(adapt({ gps: { vertical_accuracy_m: 0.031 } }).vrms).toBe(0.031);
+    expect(adapt({ gps: { px4_vrms_m: 0.032 } }).vrms).toBe(0.032);
+    expect(adapt({ gps: { raw_vrms_mm: 33 } }).vrms).toBe(0.033);
+    expect(adapt({ gps: { px4_vrms_mm: 34 } }).vrms).toBe(0.034);
+  });
+
+  it("carries canonical backend VRMS through the partial rover-data envelope", () => {
+    const envelope = toTelemetryEnvelopeFromRoverData({
+      gps: { raw_hrms_m: 0.014, raw_vrms_m: 0.021 },
+    });
+    expect(envelope.hrms).toBe(0.014);
+    expect(envelope.vrms).toBe(0.021);
   });
 
   it("keeps a real zero", () => {

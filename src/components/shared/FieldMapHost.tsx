@@ -51,6 +51,12 @@ const DEFAULT_ZOOM = 16;
 // backlog of old rover positions.
 const ROVER_THROTTLE_MS = 50;
 const CHENNAI: [number, number] = [80.2707, 13.0827];
+// Backend missions are capped below this in normal operation. Native Mapbox
+// symbol text depends on a glyph atlas, which may be unavailable on an offline
+// field tablet, so render a small React Native marker as a guaranteed visible
+// overlay for ordinary missions. The native source remains underneath for hit
+// testing and for unusually large authoring files.
+const MAX_VISIBLE_WAYPOINT_OVERLAYS = 160;
 
 /**
  * Mapbox is an always-mounted native surface. Subscribe only to the values it
@@ -679,6 +685,39 @@ const FieldMapHostBase: React.FC = () => {
             />
           )}
 
+          {waypointCollection.features.length <= MAX_VISIBLE_WAYPOINT_OVERLAYS &&
+            waypointCollection.features.map((feature) => {
+              const { active, completed, skipped, failed, sequence } =
+                feature.properties;
+              const borderColor = failed
+                ? "#D94A42"
+                : skipped
+                  ? "#8FA1BC"
+                  : completed
+                    ? "#16B980"
+                    : active
+                      ? "#1475EE"
+                      : "#1475EE";
+              return (
+                <MarkerView
+                  key={`field-point-overlay-${feature.id}`}
+                  coordinate={feature.geometry.coordinates as [number, number]}
+                  anchor={{ x: 0.5, y: 0.5 }}
+                  allowOverlap
+                  style={styles.waypointOverlayHost}
+                >
+                  <View
+                    pointerEvents="none"
+                    style={[styles.waypointOverlayCircle, { borderColor }]}
+                  >
+                    <Text style={styles.waypointOverlayText}>
+                      {String(sequence)}
+                    </Text>
+                  </View>
+                </MarkerView>
+              );
+            })}
+
           {hasRoverPosition && (
             <MarkerView
               coordinate={[rover.lon, rover.lat]}
@@ -783,6 +822,31 @@ const styles = StyleSheet.create({
   },
   map: {
     flex: 1,
+  },
+  waypointOverlayHost: {
+    backgroundColor: "transparent",
+  },
+  waypointOverlayCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FFFFFF",
+    borderWidth: 3,
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.34,
+    shadowRadius: 3,
+    elevation: 6,
+  },
+  waypointOverlayText: {
+    color: "#0F172A",
+    fontSize: 13,
+    fontWeight: "900",
+    lineHeight: 16,
+    textAlign: "center",
+    includeFontPadding: false,
   },
   fallbackBanner: {
     position: "absolute",

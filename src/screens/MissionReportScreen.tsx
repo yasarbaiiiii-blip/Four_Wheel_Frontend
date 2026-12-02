@@ -43,13 +43,11 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { colors } from "../theme/colors";
 import { Toast } from "../components/shared/Toast";
 import { SettingsScreen } from "./SettingsScreen";
-import { MissionProgressCard } from "../components/missionreport/MissionProgressCard";
 import {
   CoalescedRefresh,
   classifyMissionEventForReport,
   isTerminalPointEventPayload,
 } from "../utils/reportRefreshScheduler";
-import { QuickNtripStartCard } from "../components/missionreport/QuickNtripStartCard";
 import { EstopControls } from "../components/shared/EstopControls";
 import {
   admitMissionStatus,
@@ -57,12 +55,6 @@ import {
   runStopCommand,
   type StopFencePhase,
 } from "../utils/missionStopFence";
-import { ManualDrivePanel } from "../components/manual/ManualDrivePanel";
-import MissionControlCard from "../components/missionreport/MissionControlCard";
-import { WaypointsTable } from "../components/missionreport/WaypointsTable";
-import { DraggableCard } from "../components/shared/DraggableCard";
-import { MissionTableHeader } from "../components/missionreport/MissionTableHeader";
-import { MissionTableToolbarActions } from "../components/missionreport/MissionTableToolbarActions";
 import {
   useMissionProgressOverlay,
   migrateLegacyPanelVisibility,
@@ -86,10 +78,7 @@ import {
   type LiveTelemetrySnapshot,
 } from "../context/liveTelemetryStore";
 import {
-  LiveAccuracyMonitorPanel,
-  LiveDistanceToTargetPanel,
   LiveMissionMap,
-  LiveVehicleStatusCard,
   isTelemetryMissionActive,
 } from "../components/missionreport/LiveTelemetryPanels";
 import { useFieldMap } from "../context/FieldMapContext";
@@ -114,8 +103,6 @@ import {
   armVehicle,
   setManualMode,
 } from "../services/vehicleControlService";
-// NOTE: calculateAccuracy and formatAccuracyDisplay commented out - now using backend wp_dist_cm
-// import { calculateAccuracy, formatAccuracyDisplay } from '../utils/accuracyCalculation';
 import { getAccuracyLevel } from "../utils/accuracyCalculation";
 import type { UsePointMissionEventsResult } from "../hooks/usePointMissionEvents";
 
@@ -150,7 +137,10 @@ import {
   isMissionStoredOnRover,
   classifyMissionStartOutcome,
 } from "../utils/missionStartEligibility";
-import { shouldAcceptCanonicalReport } from "../utils/missionReportRunGuard";
+import {
+  isPriorTerminalReport,
+  shouldAcceptCanonicalReport,
+} from "../utils/missionReportRunGuard";
 import {
   isSameMissionRuntimeLifecycle,
   isSameMissionPointResults,
@@ -825,10 +815,6 @@ export default function MissionReportScreen({
   const openRTKInjection = () => setShowRTKInjection(true);
   const closeRTKInjection = () => setShowRTKInjection(false);
 
-  // TRAIL DISABLED: Trail tracking for rover path visualization
-  // const [trailPoints, setTrailPoints] = useState<Array<{ latitude: number; longitude: number }>>([]);
-  // const MAX_TRAIL_POINTS = 500;
-
   // Ref to track notification timeout for cleanup
   const notificationTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
@@ -1376,10 +1362,9 @@ export default function MissionReportScreen({
         ? canonicalReportProjection?.statusMap[pointNumber]
         : undefined;
 
-      const runtimeRow =
-        holdingForNewReportRunRef.current || isStartingMission
-          ? undefined
-          : effectiveStatusMap[waypoint.sn];
+      const runtimeRow = isStartingMission
+        ? undefined
+        : effectiveStatusMap[waypoint.sn];
 
       const reconciledRow =
         reconcileMissionReportRow(
@@ -1412,14 +1397,13 @@ export default function MissionReportScreen({
        * This is copy/format only; no accuracy is reconstructed.
        */
       // Newest current-run result wins, whichever transport delivered it.
-      const runtimePointResult =
-        holdingForNewReportRunRef.current || isStartingMission
-          ? undefined
-          : newerPointResult(
-              currentRunSocketPointResults[pointId],
-              currentRunBackendPointResults.byId.get(pointId) ??
-                currentRunBackendPointResults.byIndex.get(waypointIndex),
-            );
+      const runtimePointResult = isStartingMission
+        ? undefined
+        : newerPointResult(
+            currentRunSocketPointResults[pointId],
+            currentRunBackendPointResults.byId.get(pointId) ??
+              currentRunBackendPointResults.byIndex.get(waypointIndex),
+          );
 
       const runtimePointAccuracy =
         runtimePointResult &&
@@ -1550,10 +1534,12 @@ export default function MissionReportScreen({
           ? runtimeAccuracy.cross_track_error_mm
           : null;
 
+      const rawRuntimeOverall =
+        runtimeAccuracy?.overall_accuracy_mm ?? runtimeAccuracy?.radial_error_mm;
       const runtimeOverall =
-        typeof runtimeAccuracy?.overall_accuracy_mm === "number" &&
-        Number.isFinite(runtimeAccuracy.overall_accuracy_mm)
-          ? runtimeAccuracy.overall_accuracy_mm
+        typeof rawRuntimeOverall === "number" &&
+        Number.isFinite(rawRuntimeOverall)
+          ? rawRuntimeOverall
           : null;
 
       const runtimeRppFallback:
@@ -1590,10 +1576,14 @@ export default function MissionReportScreen({
             : typeof canonicalPoint?.accuracy?.overall_accuracy_mm === "number" &&
               Number.isFinite(canonicalPoint.accuracy.overall_accuracy_mm)
               ? canonicalPoint.accuracy.overall_accuracy_mm / 10
-              : typeof (canonicalPoint?.accuracy as any)?.radial_error_mm === "number" &&
-                Number.isFinite((canonicalPoint?.accuracy as any).radial_error_mm)
-                ? (canonicalPoint?.accuracy as any).radial_error_mm / 10
-                : typeof rppFallback?.overallAccuracyMm === "number" &&
+                : typeof (canonicalPoint?.accuracy as any)?.radial_error_mm === "number" &&
+                  Number.isFinite((canonicalPoint?.accuracy as any).radial_error_mm)
+                  ? (canonicalPoint?.accuracy as any).radial_error_mm / 10
+                  : surveySnapshot?.available === true &&
+                    typeof surveySnapshot.radial_error_mm === "number" &&
+                    Number.isFinite(surveySnapshot.radial_error_mm)
+                    ? surveySnapshot.radial_error_mm / 10
+                    : typeof rppFallback?.overallAccuracyMm === "number" &&
                   Number.isFinite(rppFallback.overallAccuracyMm)
                   ? rppFallback.overallAccuracyMm / 10
                   : previousRowIsTerminal &&
@@ -1808,12 +1798,13 @@ export default function MissionReportScreen({
         return;
       }
 
-      // If we are holding for a new report run after pressing Start,
-      // or if the backend still returns the stale previous run ID, strip stale point_results
+      // Strip stale point_results only if the backend still returns the stale
+      // previous run ID (or while holding with no mission_run_id yet).
+      const incomingRunId = String(mission.mission_run_id ?? "").trim();
       const isStaleRun =
-        holdingForNewReportRunRef.current ||
         (staleMissionRunIdRef.current != null &&
-          String(mission.mission_run_id ?? "").trim() === staleMissionRunIdRef.current);
+          incomingRunId === staleMissionRunIdRef.current) ||
+        (holdingForNewReportRunRef.current && !incomingRunId);
       const missionToSet = isStaleRun
         ? { ...mission, point_results: {}, run_end: undefined }
         : mission;
@@ -1862,13 +1853,6 @@ export default function MissionReportScreen({
         setIsMissionActive(false);
       }
 
-      // console.log("[MissionReportScreen] Backend mission:", {
-      //   state,
-      //   loaded: mission.loaded,
-      //   ready: mission.ready,
-      //   executionMode,
-      //   navigationPoints: mission.navigation_point_count,
-      // });
     } catch (error) {
       /*
        * IMPORTANT:
@@ -2638,12 +2622,6 @@ export default function MissionReportScreen({
     };
   }, [waypoints, reportStatusMap, effectiveCurrentIndex]);
 
-  // The field command experience is a presentation layer over the established
-  // mission workflow. Keep the legacy widgets mounted in source (and all of
-  // their data/control handlers intact), while the operator uses the focused
-  // map-first surface requested for normal field operation.
-  const useMissionActivityExperience = true;
-
   // Automatically derive currentIndex from statusMap to keep UI in sync
   // This fixes the issue where currentIndex gets stuck even though statusMap updates correctly
   useEffect(() => {
@@ -2770,87 +2748,6 @@ export default function MissionReportScreen({
       }
     }
   }, [currentIndex]);
-
-  // TRAIL DISABLED: WEB APP STYLE: Trail system with timestamps, fading, and smart filtering
-  // const trailPointsRef = useRef<Array<{lat: number, lng: number, timestamp: number}>>([]);
-  // const lastTrailUpdateRef = useRef<number>(0);
-  // const TRAIL_UPDATE_THROTTLE_MS = 100; // Update every 100ms like web app
-  // const MIN_TRAIL_DISTANCE_M = 1.5; // Minimum distance between permanent points
-  // const TRAIL_FADE_START_SEC = 15; // Start fading after 15 seconds
-  // const TRAIL_MAX_AGE_SEC = 30; // Remove points older than 30 seconds
-
-  // TRAIL DISABLED: Update trail when rover position changes (web app style)
-  // useEffect(() => {
-  //   if (roverPosition && roverPosition.lat && roverPosition.lng) {
-  //     const now = Date.now();
-  //
-  //     // Smart trail filtering with Haversine distance calculation
-  //     const shouldAddTrailPoint = (() => {
-  //       if (trailPointsRef.current.length === 0) return true;
-  //
-  //       const lastPoint = trailPointsRef.current[trailPointsRef.current.length - 1];
-  //       const timeSinceLastPoint = now - lastTrailUpdateRef.current;
-  //
-  //       if (timeSinceLastPoint < TRAIL_UPDATE_THROTTLE_MS) return false;
-  //
-  //       // Haversine distance calculation (meters)
-  //       const R = 6371000; // Earth radius in meters
-  //       const lat1 = lastPoint.lat * Math.PI / 180;
-  //       const lat2 = roverPosition.lat * Math.PI / 180;
-  //       const deltaLat = (roverPosition.lat - lastPoint.lat) * Math.PI / 180;
-  //       const deltaLng = (roverPosition.lng - lastPoint.lng) * Math.PI / 180;
-  //
-  //       const a = Math.sin(deltaLat/2) * Math.sin(deltaLat/2) +
-  //                Math.cos(lat1) * Math.cos(lat2) *
-  //                Math.sin(deltaLng/2) * Math.sin(deltaLng/2);
-  //       const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
-  //       const distance = R * c;
-  //
-  //       return distance >= MIN_TRAIL_DISTANCE_M;
-  //     })();
-  //
-  //     if (shouldAddTrailPoint) {
-  //       trailPointsRef.current.push({
-  //         lat: roverPosition.lat,
-  //         lng: roverPosition.lng,
-  //         timestamp: now
-  //       });
-  //       lastTrailUpdateRef.current = now;
-  //     }
-  //
-  //     // Remove old trail points (older than TRAIL_MAX_AGE_SEC)
-  //     const maxAgeMs = TRAIL_MAX_AGE_SEC * 1000;
-  //     trailPointsRef.current = trailPointsRef.current.filter(p => (now - p.timestamp) < maxAgeMs);
-  //
-  //     // Keep only MAX_TRAIL_POINTS
-  //     if (trailPointsRef.current.length > MAX_TRAIL_POINTS) {
-  //       trailPointsRef.current = trailPointsRef.current.slice(-MAX_TRAIL_POINTS);
-  //     }
-  //
-  //     // Convert to format expected by MissionMap with fading
-  //     const trailWithFading = trailPointsRef.current.map(p => {
-  //       const ageSeconds = (now - p.timestamp) / 1000;
-  //       let opacity = 1.0;
-  //
-  //       // Start fading after TRAIL_FADE_START_SEC
-  //       if (ageSeconds > TRAIL_FADE_START_SEC) {
-  //         const fadeProgress = (ageSeconds - TRAIL_FADE_START_SEC) / (TRAIL_MAX_AGE_SEC - TRAIL_FADE_START_SEC);
-  //         opacity = Math.max(0.1, 1.0 - fadeProgress);
-  //       }
-  //
-  //       return {
-  //         latitude: p.lat,
-  //         longitude: p.lng,
-  //         opacity: opacity,
-  //         timestamp: p.timestamp
-  //       };
-  //     });
-  //
-  //     // Only update trailPoints state when the trail actually changes (new point added or old point removed)
-  //     // Don't trigger updates on every position change - this prevents unnecessary re-renders
-  //     setTrailPoints(trailWithFading);
-  //   }
-  // }, [roverPosition]);
 
   // Preserve current mission data as previous mission (for export access)
   // Using a stable ref callback that always has access to current values
@@ -3136,12 +3033,14 @@ export default function MissionReportScreen({
      * previous mission run to leak into the next run.
      */
     clearTerminalRppAccuracyFallback();
-    const previousRunId =
-      canonicalMissionReportRef.current?.mission_run_id ?? null;
-    if (previousRunId) {
+    const previousReport = canonicalMissionReportRef.current;
+    const previousRunId = previousReport?.mission_run_id ?? null;
+    if (previousRunId && isPriorTerminalReport(previousReport)) {
       staleMissionRunIdRef.current = previousRunId;
+      holdingForNewReportRunRef.current = true;
+    } else if (staleMissionRunIdRef.current == null) {
+      holdingForNewReportRunRef.current = false;
     }
-    holdingForNewReportRunRef.current = true;
     canonicalMissionReportRef.current = null;
     setCanonicalMissionReport(null);
     setCurrentIndex(null);
@@ -3158,9 +3057,6 @@ export default function MissionReportScreen({
       activeWaypointIndex: null,
       isDraft: false,
     });
-    // TRAIL DISABLED: Clear trail commented out
-    // setTrailPoints([]);
-    // trailPointsRef.current = [];
   };
 
   const handleSetExecutionMode = async (newMode: "AUTO" | "MANUAL") => {
@@ -4594,16 +4490,6 @@ export default function MissionReportScreen({
         }
       }
 
-      // DEBUG: Log ALL mission events to diagnose the issue
-      // console.log(`[MissionReportScreen] 🔔 ALL Mission Events [${eventType}]`, {
-      //   eventType,
-      //   event,
-      //   waypoint_id: event.waypoint_id,
-      //   id: event.id,
-      //   current_waypoint: event.current_waypoint,
-      //   waypoints_count: waypoints.length
-      // });
-
       // DEBUG: Log distance-to-next-waypoint from backend
       const distToNext =
         event.wp_dist_cm ??
@@ -5155,7 +5041,6 @@ export default function MissionReportScreen({
 
         // Show completion dialog immediately after confirmed backend completion.
         if (mountedRef.current) {
-          // console.log('[MissionReportScreen] 📋 Opening mission completion dialog');
           setShowCompletionDialog(true);
         }
         return;
@@ -5371,9 +5256,6 @@ export default function MissionReportScreen({
         setMissionStartTime(new Date());
         setMissionEndTime(null); // Reset end time for new mission
         setIsMissionActive(true); // Mark mission as active
-        // TRAIL DISABLED: Clear trail on new mission start commented out
-        // trailPointsRef.current = [];
-        // setTrailPoints([]); // Clear trail on new mission start
       }
 
       if (
@@ -5530,167 +5412,6 @@ export default function MissionReportScreen({
         )}
       </View>
 
-      {/* OLD UI (disabled): the floating panels below belong to the previous
-          Mission screen and never render while useMissionActivityExperience is
-          true. Kept commented, not deleted, for reference. Their replacements:
-            - Live vehicle status / progress / accuracy / distance -> header + progress deck
-            - Mission control card                                  -> MissionDeckControls
-            - Bottom table export + clear logs                      -> Export sheet (Mission tools)
-            - Quick NTRIP card                                      -> Settings / RTK screen
-            - Manual Drive entry (Quick NTRIP "manual" button)      -> not available yet
-      {!useMissionActivityExperience && isVisible && isRobotStatusVisible && (
-        <DraggableCard
-          style={styles.floatingRobotStatusPanel}
-          handleType="custom"
-          onLayout={(e) => setRobotPanelHeight(e.nativeEvent.layout.height)}
-        >
-          <LiveVehicleStatusCard
-            onClose={() => setPanelVisible("robotStatus", false)}
-          />
-        </DraggableCard>
-      )}
-
-      {!useMissionActivityExperience && isMissionProgressVisible && (
-        <DraggableCard
-          style={[
-            styles.floatingMissionProgressPanel,
-            {
-              top:
-                robotPanelHeight > 0
-                  ? MISSION_PROGRESS_LAYOUT.HEADER_CLEARANCE +
-                    robotPanelHeight +
-                    MISSION_PROGRESS_LAYOUT.PANEL_GAP
-                  : MISSION_PROGRESS_LAYOUT.MISSION_PROGRESS_STACK_FALLBACK,
-            },
-          ]}
-          handleType="custom"
-          onLayout={(e) =>
-            setMissionProgressPanelHeight(e.nativeEvent.layout.height)
-          }
-        >
-          <MissionProgressCard
-            markedCount={missionProgressStats.markedPoints}
-            currentPoint={missionProgressStats.currentPoint}
-            totalPoints={missionProgressStats.totalPoints}
-            onClose={() => setPanelVisible("missionProgress", false)}
-          />
-        </DraggableCard>
-      )}
-
-      {!useMissionActivityExperience && isMissionProgressVisible && (
-        <View
-          style={styles.floatingQuickNtripPanel}
-        >
-          <QuickNtripStartCard
-            onPress={handleQuickStartNtrip}
-            onManualPress={handleOpenManualDrive}
-            manualLoading={isManualPreparing}
-            loading={isQuickNtripStarting}
-            rtkState={quickRtkState}
-          />
-        </View>
-      )}
-
-      {!useMissionActivityExperience && isVisible && isAccuracyMonitorVisible && (
-        <DraggableCard
-          style={styles.floatingAccuracyMonitorPanel}
-          handleType="custom"
-        >
-          <LiveAccuracyMonitorPanel
-            backendMissionState={backendMissionState}
-            onClose={() => setPanelVisible("accuracyMonitor", false)}
-          />
-        </DraggableCard>
-      )}
-
-      {!useMissionActivityExperience && isVisible && isDistanceToTargetVisible && (
-        <DraggableCard
-          style={styles.floatingDistanceToTargetPanel}
-          handleType="custom"
-        >
-          <LiveDistanceToTargetPanel backendMissionState={backendMissionState} />
-        </DraggableCard>
-      )}
-
-      {!useMissionActivityExperience && isMissionControlsVisible && !isManualDriveVisible && (
-        <DraggableCard
-          style={styles.floatingMissionControlsPanel}
-          handleType="custom"
-        >
-          <MissionControlCard
-            waypoints={waypoints}
-            mode={mode}
-            onSetMode={handleSetExecutionMode}
-            markingTool={backendMission?.marking_tool}
-            laserHoldMode={backendMission?.laser_hold_mode}
-            laserHoldPointId={backendMission?.laser_hold_point_id}
-            askingOperator={backendMission?.asking_operator}
-            askPointId={backendMission?.ask_point_id}
-            askRadialMm={backendMission?.ask_radial_mm}
-            onAnswerMarking={handleAnswerMarking}
-            remainingPointCount={backendMission?.remaining_points}
-            onStart={handleStart}
-            onPause={handlePause}
-            resumeAvailable={backendResumeAvailable}
-            pauseReason={backendPauseReason}
-            rtkReason={backendRtkReason}
-            stopStage={effectiveLifecycle.stopStage}
-            onResume={handleResume}
-            onStop={handleStop}
-            onNext={handleNext}
-            onSkip={handleSkip}
-            missionMode={missionMode}
-            isMissionActive={effectiveMissionActive}
-            isMissionPaused={isBackendMissionPaused}
-            waitingForManual={effectiveWaitingForManual}
-            isMissionLoaded={hasUploadedMission}
-            isMissionReady={canStartMission}
-            isPlanUpdateRequired={false}
-            isPreparing={isPreparingMission}
-            onClose={() => setPanelVisible("missionControls", false)}
-          />
-        </DraggableCard>
-      )}
-
-      {!useMissionActivityExperience && isBottomTableVisible && (
-        <DraggableCard style={styles.floatingBottomTable} handleType="custom">
-          <MissionTableHeader
-            progressCurrent={missionProgressRef.current}
-            progressTotal={missionProgressRef.total}
-            isExpanded={isBottomTableExpanded}
-            onToggleExpand={() => setIsBottomTableExpanded((prev) => !prev)}
-            onClose={() => setPanelVisible("bottom", false)}
-            toolbarActions={
-              <MissionTableToolbarActions
-                onClear={() => setShowClearLogsDialog(true)}
-                exportProps={{
-                  waypoints: displayData.waypoints,
-                  statusMap: displayData.statusMap,
-                  missionMode: displayData.missionMode,
-                  onExport: handleExport,
-                  onExportComplete: handleExportComplete,
-                  fetchExportData: fetchCanonicalExportData,
-                }}
-              />
-            }
-          />
-          {isBottomTableExpanded && (
-            <View style={styles.floatingBottomTableBody}>
-              <WaypointsTable
-                embedded
-                waypoints={displayData.waypoints}
-                statusMap={displayData.statusMap}
-                missionMode={displayData.missionMode}
-                currentIndex={effectiveCurrentIndex}
-                pinnedCount={PINNED_COUNT}
-                onReorder={handleReorder}
-              />
-            </View>
-          )}
-        </DraggableCard>
-      )}
-      END OF OLD UI (disabled) */}
-
       <MissionExtensionDistanceDialog
         visible={showExtensionDialog}
         initialChoice={extensionDialogChoice}
@@ -5717,8 +5438,7 @@ export default function MissionReportScreen({
         }}
       />
 
-      {useMissionActivityExperience && (
-        <MissionActivityExperience
+      <MissionActivityExperience
           waypoints={displayData.waypoints}
           statusMap={displayData.statusMap as PointStatusMap}
           currentIndex={effectiveCurrentIndex}
@@ -5780,8 +5500,7 @@ export default function MissionReportScreen({
           onDraftChange={setEditDraftWaypoints}
           onRegisterMapPress={handleRegisterMapPress}
           onNotify={(type, title, message) => showNotification(type, title, message, 4500)}
-        />
-      )}
+      />
 
       <Toast
         visible={notification.visible}
@@ -7225,10 +6944,7 @@ function MissionActivityExperience({
                   fieldExperienceStyles.topHudBrandWrap,
                   isLeftCompactOpen && fieldExperienceStyles.topHudBrandWrapActive,
                 ]}
-                onPress={() => {
-                  setIsLeftCompactOpen((prev) => !prev);
-                  if (!isLeftCompactOpen) setIsRightCompactOpen(false);
-                }}
+                onPress={() => setIsLeftCompactOpen((prev) => !prev)}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel="Toggle live accuracy & elevation compact section"
@@ -7256,7 +6972,7 @@ function MissionActivityExperience({
               >
                 <MaterialCommunityIcons name="satellite-uplink" size={14} color={rtkIsFixed ? "#16B980" : "#F08A24"} />
                 <Text style={[fieldExperienceStyles.topHudRtkText, { color: rtkIsFixed ? "#148263" : "#C86412" }]}>
-                  {commandRtkLabel(telemetry.fixType)}{hrmsMm != null ? ` (${hrmsMm}mm)` : ""}
+                  {commandRtkLabel(telemetry.fixType)}
                 </Text>
               </View>
 
@@ -7304,10 +7020,7 @@ function MissionActivityExperience({
                   fieldExperienceStyles.topHudDetailsBtn,
                   isRightCompactOpen && fieldExperienceStyles.topHudDetailsBtnActive,
                 ]}
-                onPress={() => {
-                  setIsRightCompactOpen((prev) => !prev);
-                  if (!isRightCompactOpen) setIsLeftCompactOpen(false);
-                }}
+                onPress={() => setIsRightCompactOpen((prev) => !prev)}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel="Toggle diagnostics & system telemetry"
@@ -7383,6 +7096,20 @@ function MissionActivityExperience({
                     {telemetry.cross != null ? `${telemetry.cross > 0 ? "+" : ""}${telemetry.cross.toFixed(1)} mm` : "—"}
                   </Text>
                   <Text style={fieldExperienceStyles.compactCellSub}>Lateral track</Text>
+                </View>
+                <View style={fieldExperienceStyles.compactGridCell}>
+                  <Text style={fieldExperienceStyles.compactCellLabel}>HRMS</Text>
+                  <Text style={fieldExperienceStyles.compactCellVal}>
+                    {hrmsMm != null ? `${hrmsMm} mm` : "—"}
+                  </Text>
+                  <Text style={fieldExperienceStyles.compactCellSub}>Horizontal RMS</Text>
+                </View>
+                <View style={fieldExperienceStyles.compactGridCell}>
+                  <Text style={fieldExperienceStyles.compactCellLabel}>VRMS</Text>
+                  <Text style={fieldExperienceStyles.compactCellVal}>
+                    {vrmsMm != null ? `${vrmsMm} mm` : "—"}
+                  </Text>
+                  <Text style={fieldExperienceStyles.compactCellSub}>Vertical RMS</Text>
                 </View>
               </View>
 

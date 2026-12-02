@@ -135,30 +135,6 @@ const parseCsvFile = (text: string): ParsedWaypoint[] => {
 };
 
 export const toQGCWPL110 = (waypoints: PathPlanWaypoint[]): string => {
-    const COMMAND_IDS: Record<string, number> = {
-        WAYPOINT: 16,
-        LOITER_UNLIM: 17,
-        LOITER_TURNS: 18,
-        LOITER_TIME: 19,
-        RETURN_TO_LAUNCH: 20,
-        LAND: 21,
-        TAKEOFF: 22,
-        CONDITION_DELAY: 112,
-        DO_CHANGE_SPEED: 178,
-        DO_SET_HOME: 183,
-        DO_SET_SERVO: 184,
-        SPLINE_WAYPOINT: 82,
-    };
-
-    const resolveCommandId = (cmd: string): number => {
-        if (!cmd) return 16;
-        if (COMMAND_IDS[cmd]) return COMMAND_IDS[cmd];
-        // Accept CMD_###
-        const match = cmd.match(/^CMD_(\d+)$/i);
-        if (match) return parseInt(match[1], 10) || 16;
-        return 16;
-    };
-
     let fileContent = 'QGC WPL 110\n';
     if (waypoints.length > 0) {
         // Home position line (index 0)
@@ -168,13 +144,9 @@ export const toQGCWPL110 = (waypoints: PathPlanWaypoint[]): string => {
     }
 
     waypoints.forEach((wp, index) => {
-        // const frame = typeof wp.frame === 'number' ? wp.frame : 3;
         const frame = 3; // Default frame
-        // const commandId = resolveCommandId(wp.command);
         const commandId = 16; // Default to WAYPOINT
-        // const current = typeof wp.current === 'number' ? wp.current : (index === 0 ? 1 : 0);
         const current = index === 0 ? 1 : 0;
-        // const autocont = typeof wp.autocontinue === 'number' ? wp.autocontinue : 1;
         const autocont = 1;
 
         const line = [

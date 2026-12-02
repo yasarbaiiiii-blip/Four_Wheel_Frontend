@@ -28,10 +28,6 @@ function OperationsWorkspace() {
   const [planOpenIntent, setPlanOpenIntent] = useState<"upload" | null>(null);
   const [missionUploadCompletedToken, setMissionUploadCompletedToken] = useState(0);
   const [missionUploadConfirmed, setMissionUploadConfirmed] = useState(false);
-  const [isDrawingToolsVisible, setIsDrawingToolsVisible] = useState(true);
-  const [isMissionOpsVisible, setIsMissionOpsVisible] = useState(true);
-  const [isStatisticsVisible, setIsStatisticsVisible] = useState(true);
-  const [isBottomTableVisible, setIsBottomTableVisible] = useState(true);
   const { setActiveSurface } = useFieldMap();
   const isDirectMissionUpload = planOpenIntent === "upload";
   const isPlannerVisible = isPlanningRoute && !isDirectMissionUpload;
@@ -57,41 +53,17 @@ function OperationsWorkspace() {
             </ErrorBoundary>
           </View>
 
-          {/* OLD PLANNER PANELS: disabled, code kept. The home screen now runs
-              Row Extension, and PathPlanScreen still runs hidden below for file upload.
-          {isPlannerVisible ? (
-            <View style={styles.overlayScreen} pointerEvents="box-none" collapsable={false}>
-              <ErrorBoundary componentName="Route Planning">
-                <MemoPathPlanScreen
-                  embedMap={false}
-                  isVisible
-                  openFilePickerOnMount={false}
-                  returnToMissionAfterImport={false}
-                  isDrawingToolsVisible={isDrawingToolsVisible}
-                  setIsDrawingToolsVisible={setIsDrawingToolsVisible}
-                  isMissionOpsVisible={isMissionOpsVisible}
-                  setIsMissionOpsVisible={setIsMissionOpsVisible}
-                  isStatisticsVisible={isStatisticsVisible}
-                  setIsStatisticsVisible={setIsStatisticsVisible}
-                  isBottomTableVisible={isBottomTableVisible}
-                  setIsBottomTableVisible={setIsBottomTableVisible}
-                  onMissionUploadSuccess={() => { setPlanOpenIntent(null); setIsPlanningRoute(false); }}
-                />
-              </ErrorBoundary>
-            </View>
-          ) : (
-          END OF OLD PLANNER PANELS */}
-            <View style={styles.overlayScreen} pointerEvents="box-none" collapsable={false}>
-              <ErrorBoundary componentName="Mission Progress">
-                <MemoMissionReportScreen
-                  embedMap={false}
-                  isVisible
-                  missionUploadCompletedToken={missionUploadCompletedToken}
-                  missionUploadConfirmed={missionUploadConfirmed}
-                  onOpenPlan={(intent) => { setPlanOpenIntent(intent ?? null); setIsPlanningRoute(true); }}
-                />
-              </ErrorBoundary>
-            </View>
+          <View style={styles.overlayScreen} pointerEvents="box-none" collapsable={false}>
+            <ErrorBoundary componentName="Mission Progress">
+              <MemoMissionReportScreen
+                embedMap={false}
+                isVisible
+                missionUploadCompletedToken={missionUploadCompletedToken}
+                missionUploadConfirmed={missionUploadConfirmed}
+                onOpenPlan={(intent) => { setPlanOpenIntent(intent ?? null); setIsPlanningRoute(true); }}
+              />
+            </ErrorBoundary>
+          </View>
 
           {isDirectMissionUpload && (
             <View style={styles.hiddenMissionUploader} pointerEvents="none" collapsable={false}>

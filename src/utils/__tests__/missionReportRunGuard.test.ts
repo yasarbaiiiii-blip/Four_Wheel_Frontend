@@ -1,4 +1,7 @@
-import { shouldAcceptCanonicalReport } from "../missionReportRunGuard";
+import {
+  isPriorTerminalReport,
+  shouldAcceptCanonicalReport,
+} from "../missionReportRunGuard";
 
 describe("shouldAcceptCanonicalReport", () => {
   test("accepts reports when not holding for a new run", () => {
@@ -39,5 +42,34 @@ describe("shouldAcceptCanonicalReport", () => {
         holdingForNewRun: true,
       }),
     ).toBe(false);
+  });
+});
+
+describe("isPriorTerminalReport", () => {
+  test("returns false for a newly loaded READY report with no resolved points", () => {
+    expect(
+      isPriorTerminalReport({
+        lifecycle: "LIVE",
+        state: "READY",
+        summary: { resolved_points: 0 },
+      }),
+    ).toBe(false);
+  });
+
+  test("returns true for terminal or partially resolved reports", () => {
+    expect(
+      isPriorTerminalReport({
+        lifecycle: "TERMINAL",
+        state: "COMPLETED",
+        summary: { resolved_points: 0 },
+      }),
+    ).toBe(true);
+    expect(
+      isPriorTerminalReport({
+        lifecycle: "LIVE",
+        state: "RUNNING",
+        summary: { resolved_points: 2 },
+      }),
+    ).toBe(true);
   });
 });

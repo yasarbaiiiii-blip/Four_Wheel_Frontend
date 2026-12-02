@@ -18,7 +18,6 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { colors } from "../theme/colors";
 import { useRover } from "../context/RoverContext";
-// import { FailsafeModeSelector } from "../components/pathplan/FailsafeModeSelector";
 import { SprayActuatorCard } from "../components/settings/SprayActuatorCard";
 import { AppearanceSettingsCard } from "../components/settings/AppearanceSettingsCard";
 import { useSprayActuator } from "../hooks/useSprayActuator";

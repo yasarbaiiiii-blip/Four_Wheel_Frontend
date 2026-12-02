@@ -77,6 +77,46 @@ const firstOptionalNum = (...values: unknown[]): number | null => {
   return null;
 };
 
+const millimetresToMetres = (value: unknown): number | null => {
+  const millimetres = optionalNum(value);
+  return millimetres === null ? null : millimetres / 1000;
+};
+
+/**
+ * Accuracy aliases used by the active C++ telemetry event and the RTK status
+ * response. Keep the conversion here so every frontend receive path applies
+ * the same units and priority.
+ */
+const horizontalAccuracyMetres = (
+  flat: Record<string, any>,
+  gps: Record<string, any> | undefined,
+): number | null =>
+  firstOptionalNum(
+    flat.hrms,
+    flat.raw_hrms_m,
+    gps?.raw_hrms_m,
+    gps?.horizontal_accuracy_m,
+    gps?.px4_hrms_m,
+    millimetresToMetres(flat.raw_hrms_mm),
+    millimetresToMetres(gps?.raw_hrms_mm),
+    millimetresToMetres(gps?.px4_hrms_mm),
+  );
+
+const verticalAccuracyMetres = (
+  flat: Record<string, any>,
+  gps: Record<string, any> | undefined,
+): number | null =>
+  firstOptionalNum(
+    flat.vrms,
+    flat.raw_vrms_m,
+    gps?.raw_vrms_m,
+    gps?.vertical_accuracy_m,
+    gps?.px4_vrms_m,
+    millimetresToMetres(flat.raw_vrms_mm),
+    millimetresToMetres(gps?.raw_vrms_mm),
+    millimetresToMetres(gps?.px4_vrms_mm),
+  );
+
 const safeBool = (value: unknown, fallback = false): boolean => {
   if (typeof value === "boolean") return value;
   if (value === 1 || value === "1" || value === "true") return true;
@@ -382,6 +422,11 @@ export function toTelemetryEnvelopeFromRoverData(
     base_linked: fixType !== undefined ? fixType >= 5 : undefined,
   });
 
+  const hrms = horizontalAccuracyMetres(flat, gps);
+  const vrms = verticalAccuracyMetres(flat, gps);
+  envelope.hrms = hrms ?? undefined;
+  envelope.vrms = vrms ?? undefined;
+
   envelope.servo = cleanObj({
     active: optBool(flat.spraying ?? flat.marking_active ?? mission.marking_active),
     spraying: optBool(flat.spraying ?? flat.marking_active ?? mission.marking_active),
@@ -574,14 +619,8 @@ export function toRoverTelemetry(
       ? "RPP STALE"
       : flat.rpp_state_name ?? "OK");
 
-  const hrms = firstOptionalNum(
-    flat.hrms,
-    gps?.raw_hrms_m,
-  );
-  const vrms = firstOptionalNum(
-    flat.vrms,
-    gps?.raw_vrms_m,
-  );
+  const hrms = horizontalAccuracyMetres(flat, gps);
+  const vrms = verticalAccuracyMetres(flat, gps);
 
   const crossTrackErrorMm = firstOptionalNum(
   flat.cross_track_error_mm,

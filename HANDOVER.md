@@ -2278,3 +2278,63 @@ Make uploaded mission points and their sequence numbers render above the traject
 ### Verification & Next Steps
 - `git diff --check` passed. Focused Jest and TypeScript commands stalled without output and were interrupted. Metro status endpoint returned HTTP 000. The APK was not rebuilt or installed.
 - Validate on the rover with the new release build; if results are still delayed, capture the backend point event and run identity. Earlier STOP map changes and other pre-existing uncommitted work remain in place.
+
+---
+
+## Entry 053 — Commented-out source cleanup
+- **Date & Time:** 2026-12-01 IST
+- **Working Branch:** `client_`
+- **Agent:** Codex
+
+### Objective & Scope
+- Audit the active frontend source tree and remove commented-out executable code, obsolete UI blocks, debug statements, unused helpers/imports, and a compile-time-disabled mock telemetry branch.
+- Preserve explanatory documentation, safety comments, feature notes, and the separate unreferenced `old_mission_ui.tsx` / `old_mission_report.tsx` archive snapshots.
+
+### Changes Implemented
+- Cleaned `MissionReportScreen.tsx`, `TabNavigator.tsx`, `SettingsScreen.tsx`, `useRoverTelemetry.ts`, `missionParser.ts`, and `robotStatusDebug.ts`.
+- Removed approximately 480 lines, including the superseded Mission Report UI JSX, old planner JSX, trail/debug scaffolding, commented alternative parser assignments, and unreachable fake telemetry generation.
+- Removed imports, state, constants, and helper functions that became unused with the dead commented code.
+
+### Architecture & Safety
+- No mission-control, PX4, E-stop, spray, actuator, or backend protocol behavior was changed.
+- The active Mission Activity UI and live telemetry path remain in place; only inactive/commented scaffolding was removed.
+
+### Verification & Next Steps
+- `npx tsc --noEmit --pretty false` passed with 0 errors.
+- Metro Android bundle returned HTTP 200 (`14,931,381` bytes); the local Metro server was stopped afterward.
+- Full Jest run: 91 suites passed and 2 failed; 1,078 tests passed and 11 failed. Failures were in unchanged accuracy-display expectations and the unchanged `@expo/vector-icons` ESM transform path for `FieldMapHostPress.test.tsx`.
+- `git diff --check` passed. Changes are local only; nothing was committed or pushed.
+
+---
+
+## Entry 054 — Uploaded Point Visibility and VRMS Frontend Wiring
+- **Date & Time:** 2026-12-01 18:15 IST
+- **Working Branch:** `client_`
+- **Agent / Contributor:** Codex
+
+### 1. Objective & Scope
+- Restore numbered mission-point circles after a mission file is uploaded.
+- Verify and harden the frontend VRMS receive path. Backend source was inspected read-only to confirm its payload shape; no backend file was changed.
+
+### 2. Changes Implemented
+- `src/components/shared/FieldMapHost.tsx`: retained the native Mapbox waypoint source for hit testing and added a 32 dp, high-contrast React Native numbered-circle overlay for normal missions (up to 160 displayed points). This avoids depending on remote Mapbox glyph downloads, which had previously timed out on the field tablet and made the point numbers disappear.
+- `src/adapters/px4TelemetryAdapter.ts`: centralized HRMS/VRMS extraction, kept the canonical `gps.raw_vrms_m` path, added the supported metre aliases (`vertical_accuracy_m`, `px4_vrms_m`) and millimetre aliases with conversion, and carried accuracy through the partial rover-data envelope instead of dropping it.
+- `src/adapters/__tests__/px4TelemetryMissingValues.test.ts`: added regression coverage for canonical VRMS, alternate aliases, millimetre conversion, and the partial envelope path.
+- Files deleted: none.
+
+### 3. Key Architecture & Design Decisions
+- The overlay is field/offline-safe and does not replace mission geometry or Mapbox hit testing. Very large authoring files continue to use the native layer only to avoid excessive React Native marker views.
+- VRMS remains backend-measured data; the frontend only selects supported aliases and normalizes millimetres to metres. Missing or invalid readings are not fabricated.
+
+### 4. Hardware Safety & Safety Interlocks
+- Display and telemetry-read plumbing only. No PX4, arming, mission command, E-stop, motion, spray, AUX, or actuator behavior changed.
+
+### 5. Verification & Testing
+- Focused Jest: `px4TelemetryMissingValues.test.ts` + `NativeMapLayers.test.tsx` -> **2/2 suites, 16/16 tests passed**.
+- TypeScript: `npx tsc --noEmit --pretty false` -> **0 errors**.
+- Metro Android bundle: HTTP **200**, **14,939,784 bytes**.
+- `git diff --check` passed (line-ending notices only).
+
+### 6. Current Repository State & Open Items
+- Changes are local and uncommitted. Pre-existing frontend edits from Entry 053 and earlier work were preserved.
+- The rover at `192.168.3.101:5001` was not reachable from this workstation, so live VRMS and physical Android-tablet rendering still require a bench check with the rebuilt frontend.

@@ -132,25 +132,6 @@ export function patchRobotStatusDebug(
   listeners.forEach((fn) => fn());
 }
 
-// function formatRobotStatusDebugLine(s: RobotStatusDebugSnapshot): string {
-//   const raw = s.rawPayload;
-//   const keys = raw ? Object.keys(raw).slice(0, 12).join(',') : '—';
-//   return [
-//     `src=${s.lastSource}`,
-//     `sock=${s.socketConnected ? 'up' : 'down'}`,
-//     `conn=${s.connectionState}`,
-//     `px4=${s.px4Detected}`,
-//     `tel#=${s.telemetryEventCount}`,
-//     `rej#=${s.rejectedEventCount}`,
-//     raw ? `raw{battery_pct:${raw.battery_pct},gps_fix:${raw.gps_fix},gps_sat:${raw.gps_sat},lat:${raw.lat},connected:${raw.connected}}` : 'raw=—',
-//     `ui{battery:${s.uiStatus?.battery ?? '—'},gps:${s.uiStatus?.gps ?? '—'},sats:${s.uiStatus?.satellites ?? '—'}}`,
-//     `keys=${keys}`,
-//     s.rejectReason ? `reject=${s.rejectReason}` : '',
-//   ]
-//     .filter(Boolean)
-//     .join(' | ');
-// }
-
 /** Pick robot-status-relevant fields from a socket/REST payload. */
 export function pickRawRobotFields(
   payload: Record<string, unknown> | null | undefined,

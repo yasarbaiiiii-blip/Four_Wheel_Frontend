@@ -85,15 +85,6 @@ import {
 /** Mode normalizer — PX4 only (NRP_ROS CMODE table disabled). */
 const normalizeRoverMode = (mode: unknown): string => normalizePx4Mode(mode);
 
-// NRP_ROS LEGACY DISABLED — ArduRover CMODE(n) mode translation table.
-// const ARDUROVER_MODES: Record<number, string> = {
-//   0: 'MANUAL', 1: 'ACRO', 3: 'STEERING', 4: 'HOLD',
-//   5: 'LOITER', 6: 'FOLLOW', 7: 'SIMPLE', 8: 'DOCK',
-//   9: 'CIRCLE', 10: 'AUTO', 11: 'RTL', 12: 'SMART_RTL',
-//   15: 'GUIDED', 16: 'INITIALISING',
-// };
-// const normalizeRoverMode = (mode: unknown): string => { ... };
-
 /** Stub for NRP_ROS legacy service methods — routes disabled during PX4 migration. */
 const nrpRosLegacyDisabled = (label: string): Promise<ServiceResponse> =>
   Promise.resolve({
@@ -386,11 +377,8 @@ const mapRtkStatusToFixType = (status?: string | null): number => {
 // Convert bridge telemetry to envelope
 const toTelemetryEnvelopeFromBridge = (data: any): TelemetryEnvelope | null => {
   if (!data || typeof data !== "object") {
-    // console.log('[BRIDGE_DATA] ❌ Invalid data received:', data);
     return null;
   }
-
-  // console.log('[BRIDGE_DATA] 🔍 Raw data received:', JSON.stringify(data, null, 2));
 
   const envelope: Partial<TelemetryEnvelope> = {
     timestamp: Date.now(),
@@ -399,8 +387,6 @@ const toTelemetryEnvelopeFromBridge = (data: any): TelemetryEnvelope | null => {
 
   // Handle mission_status events (this is where the actual GPS data is!)
   if (data.current_position || data.pixhawk_state) {
-    // console.log('[BRIDGE_DATA] 🎯 Found mission_status with GPS data!');
-
     // Position data — do NOT include vel here; this source has no velocity info.
     // Omitting vel lets applyEnvelope preserve the real velocity from rover_data.
     if (data.current_position && typeof data.current_position === "object") {
@@ -419,7 +405,6 @@ const toTelemetryEnvelopeFromBridge = (data: any): TelemetryEnvelope | null => {
             : 0,
         // ✅ FIX: Do NOT default satellites_visible to 0; omit it so applyEnvelope preserves the existing count
       } as any;
-      // console.log('[BRIDGE_DATA] ✅ Position parsed from mission_status:', envelope.global);
       touched = true;
     }
 
@@ -443,55 +428,6 @@ const toTelemetryEnvelopeFromBridge = (data: any): TelemetryEnvelope | null => {
       touched = true;
     }
 
-    // 🔍 DEBUG: Check if mission_status has battery or satellite data
-    // console.log('[BRIDGE_DATA] 🔍 Checking for battery/satellite data in mission_status:', {
-    //   battery: data.battery,
-    //   voltage: data.voltage,
-    //   current: data.current,
-    //   satellites: data.satellites,
-    //   sats: data.sats,
-    //   fix_type: data.fix_type,
-    //   rtk_fix_type: data.rtk_fix_type
-    // });
-
-    // 🔧 TEMPORARY FIX: Add dynamic mock battery/satellite data for testing
-    // This should be removed when rover_data events start working
-    // TEMPORARILY DISABLED TO TEST REAL rover_data EVENTS
-    if (false && !data.battery && !data.voltage && !data.satellites) {
-      // console.log('[BRIDGE_DATA] 🔧 Adding dynamic mock battery/satellite data for testing');
-
-      // Generate dynamic values that change over time
-      const now = Date.now();
-      const batteryPercentage = 75 + Math.sin(now / 10000) * 15; // 60-90%
-      const voltage = 12.0 + batteryPercentage / 100; // 12.0-12.9V
-      const current = 1.5 + Math.sin(now / 8000) * 0.8; // 0.7-2.3A
-      const satellites = Math.floor(6 + Math.abs(Math.sin(now / 5000)) * 6); // 6-12 satellites
-      const fixType = Math.floor(Math.abs(Math.sin(now / 12000)) * 4) + 2; // 2-6 (2D fix to RTK fixed)
-
-      // Ensure envelope.global exists before accessing it
-      if (!envelope.global) {
-        envelope.global = { ...DEFAULT_GLOBAL };
-      }
-
-      envelope.battery = {
-        voltage: parseFloat(voltage.toFixed(1)),
-        current: parseFloat(current.toFixed(1)),
-        percentage: Math.floor(batteryPercentage),
-      };
-      envelope.global!.satellites_visible = satellites;
-      envelope.rtk = {
-        fix_type: fixType,
-        baseline_age: 0,
-        base_linked: fixType >= 5,
-      };
-      touched = true;
-
-      // console.log('[BRIDGE_DATA] 🔄 Dynamic mock data applied:', {
-      //   battery: envelope.battery,
-      //   satellites: envelope.global.satellites_visible,
-      //   rtk: envelope.rtk
-      // });
-    }
   }
 
   // Bridge position data — do NOT include vel; this source has no velocity info.
@@ -585,18 +521,6 @@ const toTelemetryEnvelopeFromBridge = (data: any): TelemetryEnvelope | null => {
   }
 
   // New fields from Pixhawk NTUN (CurrentState) - top level telemetry
-  // DEBUG: Log distance-to-next from telemetry
-  // if (
-  //   data.wp_dist_cm !== undefined ||
-  //   data.distance_to_next !== undefined ||
-  //   data.dist_to_wp !== undefined
-  // ) {
-  //   console.log("[TELEMETRY] 📏 Distance to next WP raw:", {
-  //     wp_dist_cm: data.wp_dist_cm,
-  //     distance_to_next: data.distance_to_next,
-  //     dist_to_wp: data.dist_to_wp,
-  //   });
-  // }
   if (typeof data.wp_dist_cm === "number") {
     envelope.wp_dist_cm = data.wp_dist_cm;
     touched = true;
@@ -664,7 +588,6 @@ const toTelemetryEnvelopeFromBridge = (data: any): TelemetryEnvelope | null => {
       timestamp: data.gps_failsafe.timestamp,
     };
     touched = true;
-    // console.log('[useRoverTelemetry] 🛡️ GPS Failsafe data parsed (nested):', (envelope as any).gps_failsafe);
   } else if (
     data.gps_failsafe_mode !== undefined ||
     data.wp_dist_cm !== undefined
@@ -685,7 +608,6 @@ const toTelemetryEnvelopeFromBridge = (data: any): TelemetryEnvelope | null => {
       timestamp: data.gps_failsafe_timestamp,
     };
     touched = true;
-    // console.log('[useRoverTelemetry] 🛡️ GPS Failsafe data parsed (flat fields):', (envelope as any).gps_failsafe);
   }
 
   return touched ? (envelope as TelemetryEnvelope) : null;
@@ -1035,13 +957,8 @@ export function useRoverTelemetry(): UseRoverTelemetryResult {
       next.battery = { ...next.battery, ...envelope.battery };
     }
     if (envelope.rtk) {
-      // ✅ TEMPORARILY DISABLED DEBOUNCING: For debugging, update immediately
-      const newFixType = envelope.rtk.fix_type;
-      // console.log('[TELEMETRY] 📡 Processing RTK fix_type update:', newFixType);
-
-      // Update immediately for debugging
+      // Apply the rover's current fix state immediately.
       next.rtk = { ...next.rtk, ...envelope.rtk };
-      // console.log('[TELEMETRY] ✅ RTK fix_type updated immediately:', next.rtk.fix_type);
     }
     if (envelope.mission) {
       next.mission = { ...next.mission, ...envelope.mission };
@@ -1767,9 +1684,6 @@ if (envelope.within_test_tolerance !== undefined) {
   // ✅ CRITICAL FIX: Use refs for socket handlers to prevent infinite loops
   // These handlers are defined ONCE and use refs internally to access latest state
   const handleBridgeTelemetry = useRef((payload: any) => {
-    // console.log('[BRIDGE_DATA] 📡 RAW PAYLOAD RECEIVED:', JSON.stringify(payload, null, 2));
-    // Reduced logging - only log periodically (10% of the time)
-    // if (TELEMETRY_LOGS_ENABLED && Math.random() < 0.1) telemLog('[TELEMETRY] Receiving bridge data...');
     const envelope = toTelemetryEnvelopeFromBridge(payload);
     if (envelope) {
       if (envelope) applyEnvelopeRef.current(envelope);
@@ -2280,16 +2194,6 @@ if (envelope.within_test_tolerance !== undefined) {
           }
         });
 
-        // console.log('[SOCKET] ✅ Event listeners registered successfully');
-
-        // 🔍 DEBUG: Add catch-all listener to see all events
-        // socket.onAny((eventName, ...args) => {
-        //   console.log('[SOCKET] 📨 ANY EVENT RECEIVED:', eventName, args);
-        //   if (eventName === 'rover_data') {
-        //     console.log('[SOCKET] 🚨 rover_data event detected by onAny!');
-        //   }
-        // });
-
         // 4WD_SERVER — flat mission_status socket contract
         socket.on(SOCKET_EVENTS.MISSION_STATUS, (data: any) => {
           countSocketPacket("mission_status");
@@ -2367,8 +2271,6 @@ if (envelope.within_test_tolerance !== undefined) {
 
         socket.connect();
 
-        // NRP_ROS LEGACY DISABLED — periodic ping emit
-        // const pingInterval = setInterval(() => { socket.emit('ping'); }, 5000);
         pingIntervalRef.current = null;
       } catch (error) {
         if (!isOfflineMode()) {
