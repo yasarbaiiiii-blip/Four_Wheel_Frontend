@@ -29,8 +29,6 @@ interface AccuracyMonitorCardProps {
   targetHeadingDeg?: number | null;
   headingErrorDeg?: number | null;
   distanceToGoalM?: number | null;
-  /** Live RTK elevation above mean sea level (m). */
-  elevationM?: number | null;
 
   /** Freshness/availability of the backend telemetry shown by this monitor. */
   dataState?: LiveDataState;
@@ -108,7 +106,6 @@ export const AccuracyMonitorCard: React.FC<AccuracyMonitorCardProps> = ({
   targetHeadingDeg,
   headingErrorDeg,
   distanceToGoalM,
-  elevationM,
   dataState,
   dragGesture,
   isDraggingActive = false,
@@ -174,7 +171,6 @@ export const AccuracyMonitorCard: React.FC<AccuracyMonitorCardProps> = ({
     : ((validTargetHeading % 360) + 360) % 360;
   const displayHeadingError = acceptsLiveData ? getFiniteValue(headingErrorDeg) : null;
   const displayDistanceToGoal = acceptsLiveData ? getFiniteValue(distanceToGoalM) : null;
-  const displayElevation = acceptsLiveData ? getFiniteValue(elevationM) : null;
 
   const alongSideText = useMemo(
     () => formatMillimetres(acceptsLiveData ? displayAlongSide : null),
@@ -190,16 +186,11 @@ export const AccuracyMonitorCard: React.FC<AccuracyMonitorCardProps> = ({
   const targetHeadingText = useMemo(() => formatHeading(acceptsLiveData ? displayTargetHeading : null), [acceptsLiveData, displayTargetHeading]);
   const headingErrorText = useMemo(() => formatHeadingError(acceptsLiveData ? displayHeadingError : null), [acceptsLiveData, displayHeadingError]);
   const distanceToGoalText = useMemo(() => formatDistance(acceptsLiveData ? displayDistanceToGoal : null), [acceptsLiveData, displayDistanceToGoal]);
-  const elevationText = useMemo(
-    () => (displayElevation === null ? "--" : `${displayElevation.toFixed(3)} m`),
-    [displayElevation],
-  );
 
   const actualSpeedLive = acceptsLiveData && actualSpeedMps !== null && actualSpeedMps !== undefined;
   const targetHeadingLive = acceptsLiveData && targetHeadingDeg !== null && targetHeadingDeg !== undefined;
   const headingErrorLive = acceptsLiveData && headingErrorDeg !== null && headingErrorDeg !== undefined;
   const distanceToGoalLive = acceptsLiveData && distanceToGoalM !== null && distanceToGoalM !== undefined;
-  const elevationLive = acceptsLiveData && elevationM !== null && elevationM !== undefined;
 
   const hasLiveData = alongSideLive || crossTrackLive || actualSpeedLive;
 
@@ -317,20 +308,6 @@ export const AccuracyMonitorCard: React.FC<AccuracyMonitorCardProps> = ({
           </Text>
           <Text numberOfLines={1} style={styles.metricStatus}>
             {acceptsLiveData ? "ACTIVE GOAL" : liveDataStateLabel(resolvedDataState)}
-          </Text>
-        </View>
-      </View>
-
-      <View style={styles.headerDivider} />
-
-      <View style={styles.metricsRow}>
-        <View style={styles.metricHalf}>
-          <Text style={styles.metricLabel}>ELEVATION</Text>
-          <Text style={[styles.metricValue, elevationLive && styles.metricValueLive]}>
-            {elevationText}
-          </Text>
-          <Text numberOfLines={1} style={styles.metricStatus}>
-            {acceptsLiveData ? "RTK MSL" : liveDataStateLabel(resolvedDataState)}
           </Text>
         </View>
       </View>

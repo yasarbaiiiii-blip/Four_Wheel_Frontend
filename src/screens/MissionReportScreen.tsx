@@ -81,7 +81,7 @@ import {
   LiveMissionMap,
   isTelemetryMissionActive,
 } from "../components/missionreport/LiveTelemetryPanels";
-import { useFieldMap } from "../context/FieldMapContext";
+import { useFieldMap, type MissionMoveHandlers } from "../context/FieldMapContext";
 import { useBackendTrajectory } from "../context/BackendTrajectoryContext";
 import { useConnection } from "../context/ConnectionContext";
 import { useMission } from "../context/MissionContext";
@@ -168,6 +168,7 @@ import {
   answerMarking,
   getMissionExtension,
   type MissionRuntimeState,
+  type RemoteState,
   type CanonicalMissionReport,
   type RawGnssSurveySnapshot,
 } from "../services/missionApi";
@@ -186,6 +187,7 @@ import { downloadFileToDevice, getMimeType } from "../utils/downloadHelper";
 import { useDraftHistory } from "../hooks/useDraftHistory";
 import {
   addMissionWaypoint,
+  moveMissionWaypoint,
   removeMissionWaypoint,
   reverseMissionWaypoints,
   sameMissionRoute,
@@ -210,6 +212,12 @@ import {
   MissionDeckControls,
   type DeckPendingAction,
 } from "../components/missionreport/MissionDeckControls";
+import { RemoteJoystickDeckCard } from "../components/missionreport/RemoteJoystickDeckCard";
+import {
+  useRemoteDrive,
+  type RemoteDriveVector,
+} from "../hooks/useRemoteDrive";
+import { getRppRetryStatusLabel } from "../utils/rppControlModeLabel";
 import { MissionEditToolbar } from "../components/missionreport/MissionEditToolbar";
 import { MissionExportSheet } from "../components/missionreport/MissionExportSheet";
 import { MissionToolsActionTrio } from "../components/missionreport/MissionToolsActionTrio";
@@ -325,7 +333,12 @@ export default function MissionReportScreen({
     useTelemetryControl();
   const liveStore = useLiveTelemetryStore();
   const screenTelemetry = useLiveTelemetrySelector(selectScreenTelemetry, shallowEqual);
-  const { setMissionSnapshot, setMarkingSnapshot, missionPressRef } = useFieldMap();
+  const {
+    setMissionSnapshot,
+    setMarkingSnapshot,
+    missionPressRef,
+    missionMoveHandlersRef,
+  } = useFieldMap();
   const {
     preview,
     invalidateForUpload,
@@ -2884,6 +2897,11 @@ export default function MissionReportScreen({
   ]);
 
   const [editDraftWaypoints, setEditDraftWaypoints] = useState<Waypoint[] | null>(null);
+  const [moveModeState, setMoveModeState] = useState<{
+    active: boolean;
+    selectedIndex: number | null;
+    livePreviewPoints?: Waypoint[] | null;
+  }>({ active: false, selectedIndex: null, livePreviewPoints: null });
 
   useEffect(() => {
     const statusMap: Record<number, { status?: string }> = {};
@@ -2896,10 +2914,12 @@ export default function MissionReportScreen({
           : "";
       statusMap[sn] = { status: raw.toLowerCase() };
     });
-    const currentPoints = editDraftWaypoints ?? displayData.waypoints;
-    const isDraft = editDraftWaypoints !== null;
+    const currentPoints =
+      moveModeState.livePreviewPoints ?? editDraftWaypoints ?? displayData.waypoints;
+    const isDraft =
+      editDraftWaypoints !== null || Boolean(moveModeState.livePreviewPoints);
     const trajectoryPoints = isDraft
-      ? (editDraftWaypoints ?? []).map((wp) => ({
+      ? (currentPoints ?? []).map((wp) => ({
           latitude: wp.lat,
           longitude: wp.lon,
         }))
@@ -2915,11 +2935,14 @@ export default function MissionReportScreen({
       activeWaypointIndex: effectiveCurrentIndex,
       trajectoryPoints,
       isDraft,
+      isMovePointMode: moveModeState.active,
+      selectedMoveIndex: moveModeState.selectedIndex,
     });
   }, [
     displayData.waypoints,
     displayData.statusMap,
     editDraftWaypoints,
+    moveModeState,
     effectiveCurrentIndex,
     preview.points,
     setMissionSnapshot,
@@ -3759,13 +3782,25 @@ export default function MissionReportScreen({
     [missionPressRef],
   );
 
+  const handleRegisterMoveHandlers = useCallback(
+    (handlers: MissionMoveHandlers | null) => {
+      if (missionMoveHandlersRef) {
+        missionMoveHandlersRef.current = handlers;
+      }
+    },
+    [missionMoveHandlersRef],
+  );
+
   useEffect(() => {
     return () => {
       if (missionPressRef) {
         missionPressRef.current = null;
       }
+      if (missionMoveHandlersRef) {
+        missionMoveHandlersRef.current = null;
+      }
     };
-  }, [missionPressRef]);
+  }, [missionPressRef, missionMoveHandlersRef]);
 
   // Push an edited point list to the rover. The rover only ever sees a normal
   // CSV upload, so every backend safety rule (not while a mission is active,
@@ -5383,6 +5418,39 @@ export default function MissionReportScreen({
     };
   }, [isVisible, onMissionEvent, refreshLiveMarkingPoints]);
 
+  const offlineRemotePreview =
+    JOYSTICK_OFFLINE_UI_PREVIEW_BYPASS && isOfflineMode();
+  const showNotificationRef = useRef(showNotification);
+  showNotificationRef.current = showNotification;
+
+  const handleRemoteError = useCallback((title: string, message: string) => {
+    showNotificationRef.current("error", title, message, 4500);
+    Alert.alert(title, message);
+  }, []);
+
+  const handleRemoteMissionUpdate = useCallback(
+    (mission: MissionRuntimeState) => {
+      setBackendMission(mission, { fresh: true });
+    },
+    [setBackendMission],
+  );
+
+  const remoteDrive = useRemoteDrive({
+    socket,
+    socketConnected:
+      isVisible &&
+      connectionState === "connected" &&
+      Boolean(socket) &&
+      socketTransport !== null,
+    remoteState: backendMission?.remote_state,
+    remoteAvailable: backendMission?.remote_available === true,
+    missionState: effectiveLifecycle.state ?? backendMission?.state ?? "EMPTY",
+    stopLatched: backendMission?.emergency_stop === true,
+    offlinePreview: offlineRemotePreview,
+    onMissionUpdate: handleRemoteMissionUpdate,
+    onError: handleRemoteError,
+  });
+
   // Mission mode is now managed by RoverContext and synced with Mission Ops Panel
   // Initial mode is set to 'DGPS Mark' by default in context
 
@@ -5400,7 +5468,11 @@ export default function MissionReportScreen({
       <View style={styles.absoluteMapContainer}>
         {embedMap && (
         <LiveMissionMap
-          waypoints={editDraftWaypoints ?? displayData.waypoints}
+          waypoints={
+            moveModeState.livePreviewPoints ??
+            editDraftWaypoints ??
+            displayData.waypoints
+          }
           extensionPreviewPath={extensionMapPreview}
           extensionPoints={extensionMapPoints}
           activeWaypointIndex={effectiveCurrentIndex}
@@ -5499,7 +5571,26 @@ export default function MissionReportScreen({
           }
           onDraftChange={setEditDraftWaypoints}
           onRegisterMapPress={handleRegisterMapPress}
+          onMoveModeChange={setMoveModeState}
+          onRegisterMoveHandlers={handleRegisterMoveHandlers}
           onNotify={(type, title, message) => showNotification(type, title, message, 4500)}
+          remoteVisible={remoteDrive.isRemoteVisible}
+          remoteState={remoteDrive.effectiveRemoteState}
+          remoteOn={remoteDrive.isRemoteOn}
+          remoteCanEnable={remoteDrive.canEnableRemote}
+          remoteBlockedReason={remoteDrive.blockedReason}
+          remotePending={remoteDrive.isRequestPending}
+          remoteMaxSpeedMps={backendMission?.remote_max_speed_mps ?? null}
+          remoteOfflinePreview={offlineRemotePreview}
+          remoteCommand={remoteDrive.activeCommand}
+          onToggleRemote={() => {
+            void remoteDrive.toggleRemote(!remoteDrive.isRemoteOn);
+          }}
+          onDisableRemote={() => {
+            void remoteDrive.disableRemote();
+          }}
+          onRemoteStickCommand={remoteDrive.updateStickCommand}
+          onRemoteStickRelease={remoteDrive.releaseStick}
       />
 
       <Toast
@@ -5846,15 +5937,36 @@ interface MissionActivityExperienceProps {
   editBlockedReason?: string | null;
   /** Callback fired whenever the local edit draft changes or ends, so the map updates live. */
   onDraftChange?: (draft: Waypoint[] | null) => void;
-  /** Register a callback for map clicks during Add Point mode. */
+  /** Register a callback for map clicks during Add Point / Move Point modes. */
   onRegisterMapPress?: (
     handler: ((coord: { latitude: number; longitude: number }) => void) | null,
   ) => void;
+  /** Sync Move Point mode, selected index, and live drag preview to the map host. */
+  onMoveModeChange?: (state: {
+    active: boolean;
+    selectedIndex: number | null;
+    livePreviewPoints?: Waypoint[] | null;
+  }) => void;
+  /** Register callbacks for dragging/selecting waypoints on the map. */
+  onRegisterMoveHandlers?: (handlers: MissionMoveHandlers | null) => void;
   onNotify?: (
     type: "success" | "error" | "info",
     title: string,
     message: string,
   ) => void;
+  remoteVisible?: boolean;
+  remoteState?: RemoteState;
+  remoteOn?: boolean;
+  remoteCanEnable?: boolean;
+  remoteBlockedReason?: string | null;
+  remotePending?: boolean;
+  remoteMaxSpeedMps?: number | null;
+  remoteOfflinePreview?: boolean;
+  remoteCommand?: RemoteDriveVector;
+  onToggleRemote?: () => void;
+  onDisableRemote?: () => void;
+  onRemoteStickCommand?: (forward: number, turn: number) => void;
+  onRemoteStickRelease?: () => void;
 }
 
 // UI preview only. These points are never written to mission state, shown on
@@ -5904,6 +6016,7 @@ function selectCommandTelemetry(snapshot: LiveTelemetrySnapshot) {
       elevation: null as number | null,
       headingError: null as number | null,
       mode: "—",
+      rppControlMode: null as string | null,
     };
   }
 
@@ -5938,6 +6051,10 @@ function selectCommandTelemetry(snapshot: LiveTelemetrySnapshot) {
     elevation: finiteOrNull(telemetry.global?.alt_rel),
     headingError: finiteOrNull(telemetry.rpp_heading_error_deg),
     mode: modeDisplayLabel(telemetry.state?.mode ?? "UNKNOWN"),
+    rppControlMode:
+      typeof telemetry.rpp_control_mode === "string"
+        ? telemetry.rpp_control_mode
+        : null,
   };
 }
 
@@ -6021,7 +6138,20 @@ function MissionActivityExperience({
   onExport, onExportReport, onClearLogs, clearLogsBlockedReason,
   startBlockerMessage,
   pauseReason, rtkReason, resumeAvailable,
-  onCommitEdit, editBlockedReason, onDraftChange, onRegisterMapPress, onNotify,
+  onCommitEdit, editBlockedReason, onDraftChange, onRegisterMapPress, onMoveModeChange, onRegisterMoveHandlers, onNotify,
+  remoteVisible = false,
+  remoteState = "OFF",
+  remoteOn = false,
+  remoteCanEnable = false,
+  remoteBlockedReason = null,
+  remotePending = false,
+  remoteMaxSpeedMps = null,
+  remoteOfflinePreview = false,
+  remoteCommand = { forward: 0, turn: 0 },
+  onToggleRemote,
+  onDisableRemote,
+  onRemoteStickCommand,
+  onRemoteStickRelease,
 }: MissionActivityExperienceProps) {
   const telemetry = useLiveTelemetrySelector(selectCommandTelemetry, shallowEqual);
   const { width: viewportWidth } = useWindowDimensions();
@@ -6035,6 +6165,13 @@ function MissionActivityExperience({
   const editHistory = useDraftHistory<Waypoint[]>();
   const isEditingPoints = editHistory.isEditing;
   const [isAddPointMode, setIsAddPointMode] = useState(false);
+  const [isMovePointMode, setIsMovePointMode] = useState(false);
+  const [selectedMoveIndex, setSelectedMoveIndex] = useState<number | null>(null);
+  const [dragPreviewWaypoints, setDragPreviewWaypoints] = useState<Waypoint[] | null>(null);
+  const [isDraggingPoint, setIsDraggingPoint] = useState(false);
+  const isDraggingPointRef = useRef(false);
+  const selectedMoveIndexRef = useRef<number | null>(null);
+  selectedMoveIndexRef.current = selectedMoveIndex;
   const [isDeleteSelectMode, setIsDeleteSelectMode] = useState(false);
   const [selectedDeleteIndices, setSelectedDeleteIndices] = useState<number[]>([]);
 
@@ -6045,8 +6182,27 @@ function MissionActivityExperience({
   useEffect(() => {
     if (!isEditingPoints) {
       setIsAddPointMode(false);
+      setIsMovePointMode(false);
+      setSelectedMoveIndex(null);
+      setDragPreviewWaypoints(null);
+      setIsDraggingPoint(false);
+      isDraggingPointRef.current = false;
     }
   }, [isEditingPoints]);
+
+  useEffect(() => {
+    onMoveModeChange?.({
+      active: isEditingPoints && isMovePointMode,
+      selectedIndex: selectedMoveIndex,
+      livePreviewPoints: dragPreviewWaypoints,
+    });
+  }, [
+    isEditingPoints,
+    isMovePointMode,
+    selectedMoveIndex,
+    dragPreviewWaypoints,
+    onMoveModeChange,
+  ]);
 
   const draftRef = useRef(editHistory.draft);
   draftRef.current = editHistory.draft;
@@ -6056,20 +6212,57 @@ function MissionActivityExperience({
       const current = draftRef.current ?? editHistory.draft ?? waypoints;
       if (!current) return;
       const next = addMissionWaypoint(current, candidate);
+      if (next === current) return;
       draftRef.current = next;
       editHistory.apply(next);
     },
     [editHistory, waypoints],
   );
 
-  const handleToggleAddPoint = useCallback(() => {
-    setIsAddPointMode((prev) => !prev);
-  }, []);
+  const handleMoveDraftPoint = useCallback(
+    (index: number, candidate: { lat: number; lon: number }) => {
+      const current = draftRef.current ?? editHistory.draft ?? waypoints;
+      if (!current) return;
+      const next = moveMissionWaypoint(current, index, candidate);
+      if (next === current) return;
+      draftRef.current = next;
+      editHistory.apply(next);
+    },
+    [editHistory, waypoints],
+  );
+
+  const handleDragPreviewPoint = useCallback(
+    (index: number, candidate: { lat: number; lon: number }) => {
+      const current = draftRef.current ?? editHistory.draft ?? waypoints;
+      if (!current) return;
+      const next = moveMissionWaypoint(current, index, candidate);
+      if (next === current) return;
+      setDragPreviewWaypoints(next);
+    },
+    [editHistory.draft, waypoints],
+  );
 
   useEffect(() => {
     if (isEditingPoints && isAddPointMode) {
       onRegisterMapPress?.((coord) => {
         handleAddDraftPoint({ lat: coord.latitude, lon: coord.longitude });
+      });
+    } else if (isEditingPoints && isMovePointMode) {
+      onRegisterMapPress?.((coord) => {
+        if (isDraggingPointRef.current) return;
+        const targetIndex = selectedMoveIndexRef.current;
+        if (targetIndex === null) {
+          onNotify?.(
+            "info",
+            "Select a Point",
+            "Drag any point directly, or tap a point first then tap its new location.",
+          );
+          return;
+        }
+        handleMoveDraftPoint(targetIndex, {
+          lat: coord.latitude,
+          lon: coord.longitude,
+        });
       });
     } else {
       onRegisterMapPress?.(null);
@@ -6077,7 +6270,57 @@ function MissionActivityExperience({
     return () => {
       onRegisterMapPress?.(null);
     };
-  }, [isEditingPoints, isAddPointMode, onRegisterMapPress, handleAddDraftPoint]);
+  }, [
+    isEditingPoints,
+    isAddPointMode,
+    isMovePointMode,
+    onRegisterMapPress,
+    handleAddDraftPoint,
+    handleMoveDraftPoint,
+    onNotify,
+  ]);
+
+  useEffect(() => {
+    if (isEditingPoints && isMovePointMode) {
+      onRegisterMoveHandlers?.({
+        onSelectPoint: (index) => {
+          setSelectedMoveIndex(index);
+        },
+        onDragStateChange: (dragging) => {
+          isDraggingPointRef.current = dragging;
+          setIsDraggingPoint(dragging);
+          if (!dragging) {
+            setDragPreviewWaypoints(null);
+          }
+        },
+        onDragPoint: (index, coord) => {
+          handleDragPreviewPoint(index, {
+            lat: coord.latitude,
+            lon: coord.longitude,
+          });
+        },
+        onDragPointEnd: (index, coord) => {
+          setDragPreviewWaypoints(null);
+          setSelectedMoveIndex(index);
+          handleMoveDraftPoint(index, {
+            lat: coord.latitude,
+            lon: coord.longitude,
+          });
+        },
+      });
+    } else {
+      onRegisterMoveHandlers?.(null);
+    }
+    return () => {
+      onRegisterMoveHandlers?.(null);
+    };
+  }, [
+    isEditingPoints,
+    isMovePointMode,
+    onRegisterMoveHandlers,
+    handleDragPreviewPoint,
+    handleMoveDraftPoint,
+  ]);
   const [isApplyingEdit, setIsApplyingEdit] = useState(false);
   const applyingEditRef = useRef(false);
   const [pendingAction, setPendingAction] = useState<DeckPendingAction>(null);
@@ -6150,16 +6393,22 @@ function MissionActivityExperience({
   }, [progressScreenAnim]);
 
   const closeProgressScreen = useCallback(() => {
+    onRemoteStickRelease?.();
     Animated.timing(progressScreenAnim, {
       toValue: 0,
       duration: 250,
       easing: Easing.in(Easing.poly(4)),
       useNativeDriver: false,
     }).start(() => setIsProgressVisible(false));
-  }, [progressScreenAnim]);
+  }, [onRemoteStickRelease, progressScreenAnim]);
   const [activityCardWidth, setActivityCardWidth] = useState(0);
   const pointsPanelProgress = useRef(new Animated.Value(0)).current;
   const isDemoPoints = waypoints.length === 0;
+  const editBlocked: string | null = isDemoPoints
+    ? "Upload a mission first."
+    : isMissionActive
+      ? "Stop the mission before editing its points."
+      : (editBlockedReason ?? null);
   const activityWaypoints = isDemoPoints ? COMMAND_DEMO_WAYPOINTS : waypoints;
   const listWaypoints = editHistory.draft ?? activityWaypoints;
   // Progress comes from the backend-reported per-point status map, never from
@@ -6366,15 +6615,50 @@ function MissionActivityExperience({
   }, [pointsPanelProgress]);
 
   const handleStartAddPointMode = useCallback(() => {
+    if (editBlocked) {
+      onNotify?.("info", "Editing unavailable", editBlocked);
+      return;
+    }
     if (!editHistory.isEditing) {
       editHistory.begin(waypoints.map((point) => ({ ...point })));
     }
+    setIsMovePointMode(false);
+    setSelectedMoveIndex(null);
+    setDragPreviewWaypoints(null);
+    setIsDeleteSelectMode(false);
+    setSelectedDeleteIndices([]);
     setIsAddPointMode(true);
     closePointsPanel();
     onNotify?.("info", "Add Point Mode", "Tap anywhere on map to place waypoints, then press APPLY in top right corner.");
-  }, [closePointsPanel, editHistory, waypoints, onNotify]);
+  }, [closePointsPanel, editBlocked, editHistory, waypoints, onNotify]);
+
+  const handleStartMovePointMode = useCallback(() => {
+    if (editBlocked) {
+      onNotify?.("info", "Editing unavailable", editBlocked);
+      return;
+    }
+    if (!editHistory.isEditing) {
+      editHistory.begin(waypoints.map((point) => ({ ...point })));
+    }
+    setIsAddPointMode(false);
+    setIsDeleteSelectMode(false);
+    setSelectedDeleteIndices([]);
+    setDragPreviewWaypoints(null);
+    setSelectedMoveIndex(null);
+    setIsMovePointMode(true);
+    closePointsPanel();
+    onNotify?.(
+      "info",
+      "Move Point Mode",
+      "Drag any point on the map, or tap a point then tap its new location. Press APPLY when done.",
+    );
+  }, [closePointsPanel, editBlocked, editHistory, waypoints, onNotify]);
 
   const handleToggleDeleteMode = useCallback(() => {
+    setIsAddPointMode(false);
+    setIsMovePointMode(false);
+    setSelectedMoveIndex(null);
+    setDragPreviewWaypoints(null);
     if (!isDeleteSelectMode) {
       setIsDeleteSelectMode(true);
       setSelectedDeleteIndices([]);
@@ -6416,11 +6700,6 @@ function MissionActivityExperience({
   }, []);
 
   // ── Edit mode (Reverse / Undo / Redo / Delete, applied to the rover) ──────
-  const editBlocked: string | null = isDemoPoints
-    ? "Upload a mission first."
-    : isMissionActive
-      ? "Stop the mission before editing its points."
-      : (editBlockedReason ?? null);
   const isDraftDirty =
     editHistory.draft !== null && !sameMissionRoute(editHistory.draft, waypoints);
 
@@ -6449,6 +6728,16 @@ function MissionActivityExperience({
     if (countDiff < 0) {
       return `${Math.abs(countDiff)} point${Math.abs(countDiff) === 1 ? "" : "s"} deleted`;
     }
+    const movedCount = editHistory.draft.reduce((acc, pt, i) => {
+      const orig = waypoints[i];
+      if (!orig) return acc;
+      return Math.abs(pt.lat - orig.lat) > 1e-9 || Math.abs(pt.lon - orig.lon) > 1e-9
+        ? acc + 1
+        : acc;
+    }, 0);
+    if (movedCount > 0) {
+      return `${movedCount} point${movedCount === 1 ? "" : "s"} moved`;
+    }
     return "Point sequence modified";
   }, [isDraftDirty, editHistory.draft, waypoints]);
 
@@ -6456,6 +6745,9 @@ function MissionActivityExperience({
     if (editHistory.isEditing) {
       if (!isDraftDirty) {
         setIsAddPointMode(false);
+        setIsMovePointMode(false);
+        setSelectedMoveIndex(null);
+        setDragPreviewWaypoints(null);
         editHistory.end();
         return;
       }
@@ -6470,11 +6762,17 @@ function MissionActivityExperience({
       return;
     }
     setIsAddPointMode(false);
+    setIsMovePointMode(false);
+    setSelectedMoveIndex(null);
+    setDragPreviewWaypoints(null);
     editHistory.begin(waypoints.map((point) => ({ ...point })));
   }, [editBlocked, editHistory, isDraftDirty, onNotify, waypoints]);
 
   const handleDiscardEdit = useCallback(() => {
     setIsAddPointMode(false);
+    setIsMovePointMode(false);
+    setSelectedMoveIndex(null);
+    setDragPreviewWaypoints(null);
     if (!isDraftDirty) {
       editHistory.end();
       return;
@@ -6507,7 +6805,15 @@ function MissionActivityExperience({
 
   const handleApplyEdit = useCallback(() => {
     const draft = editHistory.draft;
-    if (!draft || !isDraftDirty || applyingEditRef.current || !onCommitEdit) return;
+    if (
+      !draft ||
+      !isDraftDirty ||
+      applyingEditRef.current ||
+      isDraggingPointRef.current ||
+      !onCommitEdit
+    ) {
+      return;
+    }
 
     applyingEditRef.current = true;
     setIsApplyingEdit(true);
@@ -6517,6 +6823,9 @@ function MissionActivityExperience({
         if (!deckMountedRef.current) return;
         if (result.success) {
           setIsAddPointMode(false);
+          setIsMovePointMode(false);
+          setSelectedMoveIndex(null);
+          setDragPreviewWaypoints(null);
           setIsDeleteSelectMode(false);
           setSelectedDeleteIndices([]);
           // Note: editHistory.end() is deliberately omitted so that draft,
@@ -6669,6 +6978,11 @@ function MissionActivityExperience({
     mode: mode ?? "auto",
   });
 
+  const retryPhaseLabel = useMemo(
+    () => (isMissionActive ? getRppRetryStatusLabel(telemetry.rppControlMode) : null),
+    [isMissionActive, telemetry.rppControlMode],
+  );
+
   const deckNotice = useMemo(() => {
     if (isMissionPaused) {
       return pauseNotice(isMissionPaused, pauseReason, rtkReason, resumeAvailable);
@@ -6686,6 +7000,13 @@ function MissionActivityExperience({
         };
       }
     }
+    if (retryPhaseLabel) {
+      return {
+        title: "AUTO RETRY",
+        detail: retryPhaseLabel,
+        blocking: false,
+      };
+    }
     return null;
   }, [
     isMissionPaused,
@@ -6695,6 +7016,7 @@ function MissionActivityExperience({
     controls.primary,
     controls.primaryEnabled,
     startBlockerMessage,
+    retryPhaseLabel,
   ]);
 
   const pointsPanelAnimatedWidth = pointsPanelProgress.interpolate({
@@ -6736,6 +7058,16 @@ function MissionActivityExperience({
     }
     wasMissionActiveRef.current = isMissionActive;
   }, [isMissionActive, isProgressVisible, isDemoPoints, openProgressScreen]);
+
+  // Bring the operations deck open automatically when remote drive engages
+  // so both the Precision Gimbal Joystick and top-bar E-STOP stay visible.
+  const wasRemoteOnRef = useRef(remoteOn);
+  useEffect(() => {
+    if (remoteOn && !wasRemoteOnRef.current && !isProgressVisible) {
+      openProgressScreen();
+    }
+    wasRemoteOnRef.current = remoteOn;
+  }, [remoteOn, isProgressVisible, openProgressScreen]);
 
   return (
     <View style={fieldExperienceStyles.host} pointerEvents="box-none">
@@ -6835,15 +7167,15 @@ function MissionActivityExperience({
       </View>
 
       {/* Floating Apply Button in Top Right of Map Canvas */}
-      {(isDraftDirty || (isEditingPoints && isAddPointMode)) && (
+      {(isDraftDirty || (isEditingPoints && (isAddPointMode || isMovePointMode))) && (
         <View style={fieldExperienceStyles.floatingApplyWrap} pointerEvents="box-none">
           <TouchableOpacity
             style={[
               fieldExperienceStyles.floatingApplyButton,
-              isApplyingEdit && fieldExperienceStyles.disabled,
+              (!isDraftDirty || isApplyingEdit || isDraggingPoint) && fieldExperienceStyles.disabled,
             ]}
             onPress={handleApplyEdit}
-            disabled={isApplyingEdit}
+            disabled={!isDraftDirty || isApplyingEdit || isDraggingPoint}
             activeOpacity={0.85}
             accessibilityRole="button"
             accessibilityLabel="Apply changes to rover"
@@ -6947,7 +7279,7 @@ function MissionActivityExperience({
                 onPress={() => setIsLeftCompactOpen((prev) => !prev)}
                 activeOpacity={0.8}
                 accessibilityRole="button"
-                accessibilityLabel="Toggle live accuracy & elevation compact section"
+                accessibilityLabel="Toggle live accuracy compact section"
               >
                 <View style={[fieldExperienceStyles.topHudBrandIcon, isLeftCompactOpen && fieldExperienceStyles.topHudBrandIconActive]}>
                   <MaterialCommunityIcons name="map-marker-path" size={15} color="#FFFFFF" />
@@ -7047,7 +7379,7 @@ function MissionActivityExperience({
                   <View style={fieldExperienceStyles.compactHeaderBadgeLive}>
                     <Text style={fieldExperienceStyles.compactHeaderBadgeText}>LIVE GUIDANCE</Text>
                   </View>
-                  <Text style={fieldExperienceStyles.compactPanelTitle}>ACCURACY & ELEVATION</Text>
+                  <Text style={fieldExperienceStyles.compactPanelTitle}>ACCURACY</Text>
                 </View>
                 <TouchableOpacity onPress={() => setIsLeftCompactOpen(false)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
                   <MaterialCommunityIcons name="close" size={15} color="#64748B" />
@@ -7067,16 +7399,9 @@ function MissionActivityExperience({
                 </Text>
               </View>
 
-              {/* 2x2 Snug Grid: Elevation, Overall Error, Along Error, Cross Track */}
+              {/* 2x2 Snug Grid: Overall Error, Along Error, Cross Track, HRMS, VRMS */}
               <View style={fieldExperienceStyles.compact2x2Grid}>
-                <View style={fieldExperienceStyles.compactGridCell}>
-                  <Text style={fieldExperienceStyles.compactCellLabel}>ELEVATION</Text>
-                  <Text style={fieldExperienceStyles.compactCellVal}>
-                    {telemetry.elevation != null ? `${telemetry.elevation.toFixed(3)} m` : (liveElevation != null ? `${liveElevation.toFixed(3)} m` : "—")}
-                  </Text>
-                  <Text style={fieldExperienceStyles.compactCellSub}>RTK MSL</Text>
-                </View>
-                <View style={fieldExperienceStyles.compactGridCell}>
+                <View style={[fieldExperienceStyles.compactGridCell, { width: "100%" }]}>
                   <Text style={fieldExperienceStyles.compactCellLabel}>OVERALL ERROR</Text>
                   <Text style={[fieldExperienceStyles.compactCellVal, { color: "#16B980" }]}>
                     {telemetry.radial != null ? `${telemetry.radial.toFixed(1)} mm` : (selectedPointAccMm != null ? `${selectedPointAccMm} mm` : "—")}
@@ -7187,15 +7512,20 @@ function MissionActivityExperience({
           {/* Minimal Waypoint Callout on Map */}
           <Animated.View style={[fieldExperienceStyles.floatingMapCallout, { opacity: progressScreenAnim, transform: [{ translateY: progressScreenAnim.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }] }]} pointerEvents="none">
             <View style={fieldExperienceStyles.floatingCalloutIcon}>
-              <MaterialCommunityIcons name="robot-industrial" size={15} color="#1475EE" />
+              <MaterialCommunityIcons name="robot-industrial" size={14} color="#1475EE" />
             </View>
             <Text style={fieldExperienceStyles.floatingCalloutTitle}>
-              TARGET WP {currentPoint + 1}
+              TARGET WP {currentPoint + 1} - ELEVATION {hasElevation ? `${liveElevation.toFixed(3)} m` : "—"}
             </Text>
             {distToTargetM != null && (
               <Text style={fieldExperienceStyles.floatingCalloutSub}>
-                {distToTargetM.toFixed(distToTargetM < 10 ? 1 : 0)} m away
+                {distToTargetM.toFixed(distToTargetM < 10 ? 1 : 0)} m
               </Text>
+            )}
+            {retryPhaseLabel && (
+              <View style={[fieldExperienceStyles.floatingCalloutBadge, { backgroundColor: "#D97706" }]}>
+                <Text style={fieldExperienceStyles.floatingCalloutBadgeText}>{retryPhaseLabel}</Text>
+              </View>
             )}
           </Animated.View>
 
@@ -7265,26 +7595,6 @@ function MissionActivityExperience({
                   >
                     <Text style={fieldExperienceStyles.deckOperatorStopBtnText}>Report</Text>
                   </TouchableOpacity>
-                </View>
-              )}
-
-              {/* Optional Elevation Bar (Visible ONLY when elevation data is present) */}
-              {hasElevation && (
-                <View style={fieldExperienceStyles.elevationBarStrip}>
-                  <View style={fieldExperienceStyles.elevationBarLeft}>
-                    <View style={fieldExperienceStyles.elevationBarBadge}>
-                      <Text style={fieldExperienceStyles.elevationBarBadgeText}>LIVE ELEVATION</Text>
-                    </View>
-                    <Text style={fieldExperienceStyles.elevationBarPointText}>
-                      WP {currentPoint + 1} {activityWaypoints[currentPoint]?.pile ? `(P${activityWaypoints[currentPoint].pile})` : `(P${String(currentPoint + 1).padStart(4, "0")})`}
-                    </Text>
-                    <Text style={fieldExperienceStyles.elevationBarValText}>
-                      {liveElevation.toFixed(3)} m MSL
-                    </Text>
-                  </View>
-                  <View style={fieldExperienceStyles.elevationBarRight}>
-                    <Text style={fieldExperienceStyles.elevationBarTagText}>RAW RTK GNSS</Text>
-                  </View>
                 </View>
               )}
 
@@ -7412,41 +7722,62 @@ function MissionActivityExperience({
               </ScrollView>
             </View>
 
-            {/* COLUMN 2: mission controls. Buttons follow the confirmed rover state. */}
+            {/* COLUMN 2: mission controls OR in-place remote gimbal joystick */}
             <View style={fieldExperienceStyles.deckColRightWrap}>
               <View style={fieldExperienceStyles.deckRightBaseCard}>
-                <MissionDeckControls
-                  controls={controls}
-                  mode={mode ?? "auto"}
-                  isPreparing={isPreparing}
-                  pending={isStopping ? "stop" : pendingAction}
-                  notice={deckNotice}
-                  onPrimary={() => {
-                    void (controls.primary === "stop"
-                      ? runControl("stop", onStop)
-                      : runControl("start", () => {
-                          setSelectedPointIndex(null);
-                          onStart();
-                        }));
+                <RemoteJoystickDeckCard
+                  isRemoteOn={remoteOn}
+                  remoteState={remoteState}
+                  isDisabling={remotePending && remoteOn}
+                  stopLatched={Boolean(stopLatched)}
+                  offlinePreview={remoteOfflinePreview}
+                  remoteMaxSpeedMps={remoteMaxSpeedMps}
+                  groundSpeedMps={telemetry.speed}
+                  activeCommand={remoteCommand}
+                  onStickCommand={onRemoteStickCommand ?? (() => undefined)}
+                  onStickRelease={onRemoteStickRelease ?? (() => undefined)}
+                  onCloseRemote={() => {
+                    onDisableRemote?.();
                   }}
-                  onSecondary={() => {
-                    void (controls.secondary === "resume"
-                      ? runControl("resume", onResume)
-                      : runControl("pause", onPause));
-                  }}
-                  onSkip={() => {
-                    if (skipConfirmOpenRef.current) return;
-                    skipConfirmOpenRef.current = true;
-                    Alert.alert("Skip current goal?", "The rover will skip the current goal if its safety checks allow it.", [
-                      { text: "Cancel", style: "cancel", onPress: () => { skipConfirmOpenRef.current = false; } },
-                      { text: "Skip goal", style: "destructive", onPress: () => { skipConfirmOpenRef.current = false; void runControl("skip", onSkip); } },
-                    ], { onDismiss: () => { skipConfirmOpenRef.current = false; } });
-                  }}
-                  onNext={() => { void runControl("next", onNext); }}
-                  onSetMode={(next) => {
-                    void runControl("mode", onSetMode ? () => onSetMode(next) : undefined);
-                  }}
-                />
+                >
+                  <MissionDeckControls
+                    controls={controls}
+                    mode={mode ?? "auto"}
+                    isPreparing={isPreparing}
+                    pending={isStopping ? "stop" : pendingAction}
+                    notice={deckNotice}
+                    remoteVisible={remoteVisible}
+                    remoteState={remoteState}
+                    remoteEnabled={remoteCanEnable}
+                    remoteBlockedHint={remoteBlockedReason}
+                    onToggleRemote={onToggleRemote}
+                    onPrimary={() => {
+                      void (controls.primary === "stop"
+                        ? runControl("stop", onStop)
+                        : runControl("start", () => {
+                            setSelectedPointIndex(null);
+                            onStart();
+                          }));
+                    }}
+                    onSecondary={() => {
+                      void (controls.secondary === "resume"
+                        ? runControl("resume", onResume)
+                        : runControl("pause", onPause));
+                    }}
+                    onSkip={() => {
+                      if (skipConfirmOpenRef.current) return;
+                      skipConfirmOpenRef.current = true;
+                      Alert.alert("Skip current goal?", "The rover will skip the current goal if its safety checks allow it.", [
+                        { text: "Cancel", style: "cancel", onPress: () => { skipConfirmOpenRef.current = false; } },
+                        { text: "Skip goal", style: "destructive", onPress: () => { skipConfirmOpenRef.current = false; void runControl("skip", onSkip); } },
+                      ], { onDismiss: () => { skipConfirmOpenRef.current = false; } });
+                    }}
+                    onNext={() => { void runControl("next", onNext); }}
+                    onSetMode={(next) => {
+                      void runControl("mode", onSetMode ? () => onSetMode(next) : undefined);
+                    }}
+                  />
+                </RemoteJoystickDeckCard>
               </View>
             </View>
 
@@ -7465,6 +7796,29 @@ function MissionActivityExperience({
             onPress={() => setIsAddPointMode(false)}
             accessibilityRole="button"
             accessibilityLabel="Done adding points"
+          >
+            <Text style={fieldExperienceStyles.addPointBannerDoneText}>Done</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {isEditingPoints && isMovePointMode && (
+        <View style={fieldExperienceStyles.addPointBanner} pointerEvents="box-none">
+          <MaterialCommunityIcons name="cursor-move" size={18} color="#FBBF24" />
+          <Text style={fieldExperienceStyles.addPointBannerText}>
+            {selectedMoveIndex !== null
+              ? `Point #${String(selectedMoveIndex + 1).padStart(2, "0")} selected · Drag it or tap destination`
+              : "Drag any point, or tap a point then tap destination"}
+          </Text>
+          <TouchableOpacity
+            style={fieldExperienceStyles.addPointBannerDone}
+            onPress={() => {
+              setIsMovePointMode(false);
+              setSelectedMoveIndex(null);
+              setDragPreviewWaypoints(null);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Done moving points"
           >
             <Text style={fieldExperienceStyles.addPointBannerDoneText}>Done</Text>
           </TouchableOpacity>
@@ -7581,6 +7935,36 @@ function MissionActivityExperience({
                 <MaterialCommunityIcons name="plus-circle-outline" size={20} color="#10B981" />
                 <Text style={[fieldExperienceStyles.verticalRailBtnText, { color: "#065F46" }]}>
                   Add
+                </Text>
+              </TouchableOpacity>
+
+              {/* 2b. Move */}
+              <TouchableOpacity
+                style={[
+                  fieldExperienceStyles.verticalRailBtn,
+                  isMovePointMode
+                    ? fieldExperienceStyles.verticalRailBtnMoveActive
+                    : fieldExperienceStyles.verticalRailBtnMove,
+                ]}
+                onPress={handleStartMovePointMode}
+                disabled={isApplyingEdit}
+                accessibilityRole="button"
+                accessibilityLabel="Move points on map"
+              >
+                <MaterialCommunityIcons
+                  name="cursor-move"
+                  size={20}
+                  color={isMovePointMode ? "#FFFFFF" : "#D97706"}
+                />
+                <Text
+                  style={[
+                    fieldExperienceStyles.verticalRailBtnText,
+                    isMovePointMode
+                      ? fieldExperienceStyles.verticalRailBtnTextMoveActive
+                      : { color: "#92400E" },
+                  ]}
+                >
+                  Move
                 </Text>
               </TouchableOpacity>
 
@@ -7719,6 +8103,7 @@ function MissionActivityExperience({
               >
                 {listWaypoints.map((waypoint, index) => {
                   const isSelectedForDelete = selectedDeleteIndices.includes(index);
+                  const isSelectedForMove = isMovePointMode && selectedMoveIndex === index;
                   return (
                     <TouchableOpacity
                       key={`${waypoint.sn}-${index}`}
@@ -7726,13 +8111,16 @@ function MissionActivityExperience({
                         fieldExperienceStyles.pointRow,
                         fieldExperienceStyles.readableExpandedPointRow,
                         isSelectedForDelete && fieldExperienceStyles.pointRowSelectedForDelete,
+                        isSelectedForMove && fieldExperienceStyles.pointRowSelectedForMove,
                       ]}
                       onPress={() => {
                         if (isDeleteSelectMode) {
                           handleToggleSelectPointForDelete(index);
+                        } else if (isMovePointMode) {
+                          setSelectedMoveIndex(index);
                         }
                       }}
-                      activeOpacity={isDeleteSelectMode ? 0.7 : 1}
+                      activeOpacity={isDeleteSelectMode || isMovePointMode ? 0.7 : 1}
                     >
                       {/* Checkbox badge when in delete selection mode */}
                       {isDeleteSelectMode && (
@@ -7970,14 +8358,17 @@ const fieldExperienceStyles = StyleSheet.create({
   actionRow: { flexDirection: "row", gap: 8, marginTop: 9 }, actionButtonHalf: { flex: 1, marginTop: 0 },
   pointsPanel: { position: "absolute", right: 16, bottom: 16, zIndex: 26, borderRadius: 20, overflow: "hidden", backgroundColor: "rgba(250,252,255,0.99)", borderWidth: 1, borderColor: "#D8E5F5", shadowColor: "#10244B", shadowOffset: { width: -7, height: 5 }, shadowOpacity: 0.22, shadowRadius: 22, elevation: 14 },
   editorBodyRow: { flex: 1, flexDirection: "row", gap: 12, padding: 12 },
-  verticalActionRail: { width: 68, gap: 8, alignItems: "center" },
-  verticalRailBtn: { width: 64, height: 52, borderRadius: 10, backgroundColor: "#F1F5FB", borderWidth: 1, borderColor: "#DDE8F6", alignItems: "center", justifyContent: "center", gap: 2 },
+  verticalActionRail: { width: 68, gap: 6, alignItems: "center" },
+  verticalRailBtn: { width: 64, height: 46, borderRadius: 10, backgroundColor: "#F1F5FB", borderWidth: 1, borderColor: "#DDE8F6", alignItems: "center", justifyContent: "center", gap: 2 },
   verticalRailBtnDisabled: { opacity: 0.4 },
   verticalRailBtnAdd: { backgroundColor: "#ECFDF5", borderColor: "#A7F3D0" },
+  verticalRailBtnMove: { backgroundColor: "#FFFBEB", borderColor: "#FDE68A" },
+  verticalRailBtnMoveActive: { backgroundColor: "#D97706", borderColor: "#B45309" },
   verticalRailBtnDelete: { backgroundColor: "#FEF2F2", borderColor: "#FECACA" },
   verticalRailBtnDeleteActive: { backgroundColor: "#DC2626", borderColor: "#B91C1C" },
   verticalRailBtnText: { fontSize: 9, fontWeight: "700", color: "#1E293B" },
   verticalRailBtnTextDisabled: { color: "#94A3B8" },
+  verticalRailBtnTextMoveActive: { color: "#FFFFFF" },
   verticalRailBtnTextDeleteActive: { color: "#FFFFFF" },
   fullHeightPointsListWrap: { flex: 1 },
   deleteSelectBanner: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#FEF2F2", borderWidth: 1, borderColor: "#FECACA", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, marginBottom: 8 },
@@ -7985,6 +8376,7 @@ const fieldExperienceStyles = StyleSheet.create({
   fullHeightPointsScroll: { flex: 1 },
   fullHeightPointsScrollContent: { paddingBottom: 24, gap: 6 },
   pointRowSelectedForDelete: { backgroundColor: "#FEF2F2", borderColor: "#DC2626", borderWidth: 1.5 },
+  pointRowSelectedForMove: { backgroundColor: "#FFFBEB", borderColor: "#D97706", borderWidth: 1.5 },
   deleteItemCheckbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: "#CBD5E1", backgroundColor: "#FFFFFF", alignItems: "center", justifyContent: "center", marginRight: 8 },
   deleteItemCheckboxSelected: { backgroundColor: "#DC2626", borderColor: "#DC2626" },
   deleteRowBadge: { backgroundColor: "#FEE2E2", paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, alignSelf: "center", marginLeft: 8 },
@@ -8215,56 +8607,6 @@ const fieldExperienceStyles = StyleSheet.create({
     fontSize: 9,
     fontWeight: "600",
   },
-  elevationBarStrip: {
-    height: 32,
-    borderRadius: 6,
-    backgroundColor: "#F0F7FF",
-    borderWidth: 1,
-    borderColor: "#BAE6FD",
-    paddingHorizontal: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 8,
-  },
-  elevationBarLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  elevationBarBadge: {
-    paddingHorizontal: 5,
-    paddingVertical: 1.5,
-    borderRadius: 3,
-    backgroundColor: "#1475EE",
-  },
-  elevationBarBadgeText: {
-    color: "#FFFFFF",
-    fontSize: 8.5,
-    fontWeight: "800",
-    letterSpacing: 0.3,
-  },
-  elevationBarPointText: {
-    color: "#1E293B",
-    fontSize: 11,
-    fontWeight: "800",
-  },
-  elevationBarValText: {
-    color: "#0284C7",
-    fontSize: 12,
-    fontWeight: "900",
-    marginLeft: 4,
-  },
-  elevationBarRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  elevationBarTagText: {
-    color: "#64748B",
-    fontSize: 9,
-    fontWeight: "600",
-  },
   topHudLiveDot: {
     width: 7,
     height: 7,
@@ -8476,10 +8818,10 @@ const fieldExperienceStyles = StyleSheet.create({
     fontWeight: "500",
   },
 
-  floatingMapCallout: { position: "absolute", bottom: 236, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 8, backgroundColor: "rgba(255,255,255,0.98)", borderWidth: 1, borderColor: "#CBD5E1", shadowColor: "#0B1C3B", shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.16, shadowRadius: 14, elevation: 8, zIndex: 25 },
-  floatingCalloutIcon: { width: 32, height: 32, borderRadius: 6, backgroundColor: "#EAF3FF", alignItems: "center", justifyContent: "center" },
-  floatingCalloutTitle: { color: "#0F172A", fontSize: 12, fontWeight: "500" },
-  floatingCalloutSub: { color: "#1475EE", fontSize: 11, fontWeight: "500" },
+  floatingMapCallout: { position: "absolute", bottom: 236, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: "rgba(255,255,255,0.98)", borderWidth: 1, borderColor: "#CBD5E1", shadowColor: "#0B1C3B", shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.16, shadowRadius: 14, elevation: 8, zIndex: 25 },
+  floatingCalloutIcon: { width: 24, height: 24, borderRadius: 6, backgroundColor: "#EAF3FF", alignItems: "center", justifyContent: "center" },
+  floatingCalloutTitle: { color: "#0F172A", fontSize: 11.5, fontWeight: "600" },
+  floatingCalloutSub: { color: "#1475EE", fontSize: 11, fontWeight: "600" },
   floatingCalloutBadge: { backgroundColor: "#1475EE", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, marginLeft: 4 },
   floatingCalloutBadgeText: { color: "#FFFFFF", fontSize: 10, fontWeight: "500" },
 

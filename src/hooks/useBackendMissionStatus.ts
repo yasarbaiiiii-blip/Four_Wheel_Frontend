@@ -85,6 +85,17 @@ export interface BackendMissionStatus {
   askingOperator: boolean;
   askPointId: string | null;
   askRadialMm: number | null;
+  retryEnabled: boolean;
+
+  /** Remote teleoperation state & limits reported by backend */
+  remoteState: string;
+  remoteAvailable: boolean;
+  remoteMaxSpeedMps: number | null;
+  remoteMaxTurnRadps: number | null;
+
+  /** Configurable mission cruise & reverse speeds (m/s) */
+  cruiseMps: number | null;
+  reverseSpeedMps: number | null;
 
   /** Run end termination reason: COMPLETED | OPERATOR_STOP */
   runEnd: string | null;
@@ -193,6 +204,13 @@ const EMPTY_MISSION: BackendMissionStatus = {
   askingOperator: false,
   askPointId: null,
   askRadialMm: null,
+  retryEnabled: true,
+  remoteState: "OFF",
+  remoteAvailable: false,
+  remoteMaxSpeedMps: null,
+  remoteMaxTurnRadps: null,
+  cruiseMps: null,
+  reverseSpeedMps: null,
   runEnd: null,
 
   recoveryRequired: false,
@@ -747,6 +765,37 @@ function mergeMissionPayload(
       source.ask_radial_mm !== undefined
         ? toFiniteNumberOrNull(source.ask_radial_mm)
         : previous.askRadialMm,
+    retryEnabled:
+      source.retry_enabled !== undefined
+        ? toBoolean(source.retry_enabled)
+        : previous.retryEnabled,
+    remoteState:
+      source.remote_state !== undefined
+        ? (
+            toStringOrNull(source.remote_state) ??
+            "OFF"
+          ).toUpperCase()
+        : previous.remoteState,
+    remoteAvailable:
+      source.remote_available !== undefined
+        ? toBoolean(source.remote_available)
+        : previous.remoteAvailable,
+    remoteMaxSpeedMps:
+      source.remote_max_speed_mps !== undefined
+        ? toFiniteNumberOrNull(source.remote_max_speed_mps)
+        : previous.remoteMaxSpeedMps,
+    remoteMaxTurnRadps:
+      source.remote_max_turn_radps !== undefined
+        ? toFiniteNumberOrNull(source.remote_max_turn_radps)
+        : previous.remoteMaxTurnRadps,
+    cruiseMps:
+      source.cruise_mps !== undefined
+        ? toFiniteNumberOrNull(source.cruise_mps)
+        : previous.cruiseMps,
+    reverseSpeedMps:
+      source.reverse_speed_mps !== undefined
+        ? toFiniteNumberOrNull(source.reverse_speed_mps)
+        : previous.reverseSpeedMps,
     runEnd:
       source.run_end !== undefined
         ? toStringOrNull(source.run_end)

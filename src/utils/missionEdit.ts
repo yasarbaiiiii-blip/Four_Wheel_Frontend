@@ -41,22 +41,30 @@ export interface NewWaypointCandidate {
 }
 
 /**
+ * True when lat/lon are finite WGS-84 coordinates and not uninitialized (0, 0).
+ */
+export function isValidMissionCoordinate(lat: unknown, lon: unknown): boolean {
+  return (
+    typeof lat === "number" &&
+    typeof lon === "number" &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lon >= -180 &&
+    lon <= 180 &&
+    !(lat === 0 && lon === 0)
+  );
+}
+
+/**
  * Add a new point to the mission. Returns the same array reference if coordinates are invalid.
  */
 export function addMissionWaypoint(
   points: ReadonlyArray<Waypoint>,
   candidate: NewWaypointCandidate,
 ): Waypoint[] {
-  if (
-    typeof candidate.lat !== "number" ||
-    typeof candidate.lon !== "number" ||
-    !Number.isFinite(candidate.lat) ||
-    !Number.isFinite(candidate.lon) ||
-    candidate.lat < -90 ||
-    candidate.lat > 90 ||
-    candidate.lon < -180 ||
-    candidate.lon > 180
-  ) {
+  if (!isValidMissionCoordinate(candidate.lat, candidate.lon)) {
     return points as Waypoint[];
   }
 
@@ -77,6 +85,33 @@ export function addMissionWaypoint(
     distance: undefined,
   };
   return renumber([...points, newPoint]);
+}
+
+/**
+ * Move an existing point to new coordinates. Returns the SAME array reference
+ * when the index is invalid, coordinates are invalid, or coordinates did not
+ * change, so callers can detect a no-op with `===`.
+ */
+export function moveMissionWaypoint(
+  points: ReadonlyArray<Waypoint>,
+  index: number,
+  candidate: { lat: number; lon: number },
+): Waypoint[] {
+  if (!Number.isInteger(index) || index < 0 || index >= points.length) {
+    return points as Waypoint[];
+  }
+  if (!isValidMissionCoordinate(candidate.lat, candidate.lon)) {
+    return points as Waypoint[];
+  }
+  const existing = points[index];
+  if (existing.lat === candidate.lat && existing.lon === candidate.lon) {
+    return points as Waypoint[];
+  }
+  return renumber(
+    points.map((point, i) =>
+      i === index ? { ...point, lat: candidate.lat, lon: candidate.lon } : point,
+    ),
+  );
 }
 
 /**

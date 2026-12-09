@@ -23,6 +23,8 @@ interface MissionEditToolbarProps {
   onApply: () => void;
   onAddPoint?: () => void;
   isAddPointActive?: boolean;
+  onMovePoint?: () => void;
+  isMovePointActive?: boolean;
 }
 
 interface ToolButtonProps {
@@ -80,6 +82,8 @@ export function MissionEditToolbar({
   onApply,
   onAddPoint,
   isAddPointActive = false,
+  onMovePoint,
+  isMovePointActive = false,
 }: MissionEditToolbarProps): React.ReactElement {
   return (
     <View style={styles.container}>
@@ -100,6 +104,15 @@ export function MissionEditToolbar({
             disabled={isApplying}
             onPress={onAddPoint}
             active={isAddPointActive}
+          />
+        )}
+        {onMovePoint && (
+          <ToolButton
+            icon="cursor-move"
+            label="Move Point"
+            disabled={isApplying}
+            onPress={onMovePoint}
+            active={isMovePointActive}
           />
         )}
         <ToolButton

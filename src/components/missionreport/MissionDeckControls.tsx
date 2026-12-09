@@ -1,7 +1,14 @@
 import React from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import {
+  ActivityIndicator,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 
+import type { RemoteState } from "../../services/missionApi";
 import type { DeckControlState } from "../../utils/missionDeckControls";
 import type { PauseNotice } from "../../utils/pauseReasonPresentation";
 
@@ -28,6 +35,11 @@ interface MissionDeckControlsProps {
   onSkip: () => void;
   onNext: () => void;
   onSetMode: (mode: "auto" | "manual") => void;
+  remoteVisible?: boolean;
+  remoteState?: RemoteState;
+  remoteEnabled?: boolean;
+  remoteBlockedHint?: string | null;
+  onToggleRemote?: () => void;
 }
 
 function primaryLabel(
@@ -58,10 +70,19 @@ export function MissionDeckControls({
   onSkip,
   onNext,
   onSetMode,
+  remoteVisible = false,
+  remoteState = "OFF",
+  remoteEnabled = false,
+  remoteBlockedHint = null,
+  onToggleRemote,
 }: MissionDeckControlsProps): React.ReactElement {
   const isStop = controls.primary === "stop";
   const isResume = controls.secondary === "resume";
   const waiting = controls.phase === "waiting";
+  const isRemoteTransitioning =
+    remoteState === "ARMING" || remoteState === "DISARMING";
+  const isRemoteOn = remoteState === "ON";
+  const remoteDisabled = isRemoteTransitioning || !remoteEnabled;
 
   return (
     <View style={styles.container}>
@@ -163,43 +184,94 @@ export function MissionDeckControls({
         </TouchableOpacity>
       </View>
 
-      <View
-        style={[styles.modeRow, !controls.modeEnabled && styles.disabled]}
-        accessibilityRole="radiogroup"
-        accessibilityLabel="Drive mode"
-      >
-        {(["auto", "manual"] as const).map((option) => {
-          const selected = mode === option;
-          return (
-            <TouchableOpacity
-              key={option}
-              style={[styles.modeOption, selected && styles.modeOptionSelected]}
-              onPress={() => {
-                if (!selected) onSetMode(option);
-              }}
-              disabled={!controls.modeEnabled}
-              activeOpacity={0.82}
-              accessibilityRole="radio"
-              accessibilityLabel={option === "auto" ? "Auto mode" : "Manual mode"}
-              accessibilityState={{
-                selected,
-                disabled: !controls.modeEnabled,
-              }}
-            >
-              <MaterialCommunityIcons
-                name={option === "auto" ? "robot-outline" : "hand-pointing-right"}
-                size={18}
-                color={selected ? "#FFFFFF" : "#536D97"}
-              />
-              <Text
-                style={[styles.modeText, selected && styles.modeTextSelected]}
+      <View style={styles.bottomBar}>
+        <View
+          style={[styles.modeRow, !controls.modeEnabled && styles.disabled]}
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Drive mode"
+        >
+          {(["auto", "manual"] as const).map((option) => {
+            const selected = mode === option;
+            return (
+              <TouchableOpacity
+                key={option}
+                style={[styles.modeOption, selected && styles.modeOptionSelected]}
+                onPress={() => {
+                  if (!selected) onSetMode(option);
+                }}
+                disabled={!controls.modeEnabled}
+                activeOpacity={0.82}
+                accessibilityRole="radio"
+                accessibilityLabel={option === "auto" ? "Auto mode" : "Manual mode"}
+                accessibilityState={{
+                  selected,
+                  disabled: !controls.modeEnabled,
+                }}
               >
-                {option === "auto" ? "AUTO" : "MANUAL"}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+                <MaterialCommunityIcons
+                  name={option === "auto" ? "robot-outline" : "hand-pointing-right"}
+                  size={18}
+                  color={selected ? "#FFFFFF" : "#536D97"}
+                />
+                <Text
+                  style={[styles.modeText, selected && styles.modeTextSelected]}
+                >
+                  {option === "auto" ? "AUTO" : "MANUAL"}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {remoteVisible && (
+          <TouchableOpacity
+            style={[
+              styles.remoteButton,
+              isRemoteOn && styles.remoteButtonOn,
+              isRemoteTransitioning && styles.remoteButtonBusy,
+              remoteDisabled && !isRemoteOn && !isRemoteTransitioning && styles.disabled,
+            ]}
+            onPress={onToggleRemote}
+            disabled={!onToggleRemote || remoteDisabled}
+            activeOpacity={0.82}
+            accessibilityRole="switch"
+            accessibilityLabel="Remote drive"
+            accessibilityHint={remoteDisabled && remoteBlockedHint ? remoteBlockedHint : undefined}
+            accessibilityState={{
+              checked: isRemoteOn,
+              disabled: !onToggleRemote || remoteDisabled,
+            }}
+          >
+            {isRemoteTransitioning ? (
+              <ActivityIndicator size="small" color="#F97316" />
+            ) : (
+              <MaterialCommunityIcons
+                name="gamepad-variant-outline"
+                size={17}
+                color={isRemoteOn ? "#4ADE80" : "#1E293B"}
+              />
+            )}
+            <Text
+              style={[
+                styles.remoteButtonText,
+                isRemoteOn && styles.remoteButtonTextOn,
+              ]}
+            >
+              {remoteState === "ARMING"
+                ? "ARMING"
+                : remoteState === "DISARMING"
+                  ? "CLOSING"
+                  : "REMOTE"}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
+
+      {remoteVisible && !remoteEnabled && !isRemoteOn && !isRemoteTransitioning && remoteBlockedHint ? (
+        <Text style={styles.remoteHintText} numberOfLines={1}>
+          {remoteBlockedHint}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -283,7 +355,13 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     letterSpacing: 0.4,
   },
+  bottomBar: {
+    flexDirection: "row",
+    alignItems: "stretch",
+    gap: 6,
+  },
   modeRow: {
+    flex: 1,
     flexDirection: "row",
     minHeight: 48,
     borderRadius: 8,
@@ -300,14 +378,50 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
+    gap: 5,
   },
   modeOptionSelected: { backgroundColor: "#1475EE" },
   modeText: {
     color: "#536D97",
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: "700",
     letterSpacing: 0.4,
   },
   modeTextSelected: { color: "#FFFFFF" },
+  remoteButton: {
+    minWidth: 94,
+    minHeight: 48,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    backgroundColor: "#F1F5F9",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+  },
+  remoteButtonOn: {
+    backgroundColor: "#1C1F26",
+    borderColor: "#16A34A",
+  },
+  remoteButtonBusy: {
+    backgroundColor: "#1E293B",
+    borderColor: "#F97316",
+  },
+  remoteButtonText: {
+    color: "#1E293B",
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.4,
+  },
+  remoteButtonTextOn: {
+    color: "#F8FAFC",
+  },
+  remoteHintText: {
+    color: "#9A4C0B",
+    fontSize: 10.5,
+    fontWeight: "600",
+    textAlign: "right",
+  },
 });

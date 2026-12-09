@@ -30,6 +30,8 @@ export interface FieldMapSnapshot {
   activeWaypointIndex?: number | null;
   trajectoryPoints?: Array<{ latitude: number; longitude: number }>;
   isDraft?: boolean;
+  isMovePointMode?: boolean;
+  selectedMoveIndex?: number | null;
 }
 
 export type MapPressHandler = (coord: {
@@ -38,6 +40,19 @@ export type MapPressHandler = (coord: {
 }) => void;
 
 export type MarkingPressHandler = MapPressHandler;
+
+export interface MissionMoveHandlers {
+  onSelectPoint?: (index: number) => void;
+  onDragPoint?: (
+    index: number,
+    coord: { latitude: number; longitude: number },
+  ) => void;
+  onDragPointEnd?: (
+    index: number,
+    coord: { latitude: number; longitude: number },
+  ) => void;
+  onDragStateChange?: (dragging: boolean) => void;
+}
 
 export interface FieldMapContextValue {
   activeSurface: FieldMapSurface;
@@ -53,6 +68,7 @@ export interface FieldMapContextValue {
   ) => void;
   markingPressRef: MutableRefObject<MarkingPressHandler | null>;
   missionPressRef: MutableRefObject<MapPressHandler | null>;
+  missionMoveHandlersRef: MutableRefObject<MissionMoveHandlers | null>;
 }
 
 const EMPTY_SNAPSHOT: FieldMapSnapshot = {
@@ -75,6 +91,7 @@ export function FieldMapProvider({
   );
   const markingPressRef = useRef<MarkingPressHandler | null>(null);
   const missionPressRef = useRef<MapPressHandler | null>(null);
+  const missionMoveHandlersRef = useRef<MissionMoveHandlers | null>(null);
 
   const setActiveSurface = useCallback((surface: FieldMapSurface) => {
     setActiveSurfaceState(surface);
@@ -87,6 +104,8 @@ export function FieldMapProvider({
       activeWaypointIndex: snapshot.activeWaypointIndex,
       trajectoryPoints: snapshot.trajectoryPoints,
       isDraft: snapshot.isDraft,
+      isMovePointMode: snapshot.isMovePointMode,
+      selectedMoveIndex: snapshot.selectedMoveIndex,
     });
   }, []);
 
@@ -97,6 +116,8 @@ export function FieldMapProvider({
       activeWaypointIndex: snapshot.activeWaypointIndex,
       trajectoryPoints: snapshot.trajectoryPoints,
       isDraft: snapshot.isDraft,
+      isMovePointMode: snapshot.isMovePointMode,
+      selectedMoveIndex: snapshot.selectedMoveIndex,
     });
   }, []);
 
@@ -149,6 +170,7 @@ export function FieldMapProvider({
       setSharedCamera,
       markingPressRef,
       missionPressRef,
+      missionMoveHandlersRef,
     }),
     [
       activeSurface,

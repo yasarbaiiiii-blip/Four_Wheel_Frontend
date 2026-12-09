@@ -15,11 +15,27 @@ const mockMarkingPressRef: { current: ((coord: { longitude: number; latitude: nu
 const mockMissionPressRef: { current: ((coord: { longitude: number; latitude: number }) => void) | null } = {
   current: null,
 };
+const mockMissionMoveHandlersRef: { current: any } = {
+  current: null,
+};
 
 jest.mock("react-native", () => ({
   View: "View",
   Text: "Text",
+  TouchableOpacity: "TouchableOpacity",
+  Pressable: "Pressable",
+  Animated: {
+    View: "Animated.View",
+    Value: jest.fn(() => ({ interpolate: jest.fn() })),
+    spring: jest.fn(() => ({ start: jest.fn() })),
+    timing: jest.fn(() => ({ start: jest.fn() })),
+    parallel: jest.fn(() => ({ start: jest.fn() })),
+  },
   StyleSheet: { create: (styles: unknown) => styles, absoluteFillObject: {} },
+}));
+
+jest.mock("@expo/vector-icons", () => ({
+  MaterialCommunityIcons: "MaterialCommunityIcons",
 }));
 
 let capturedMapViewProps: any = null;
@@ -30,6 +46,7 @@ jest.mock("@rnmapbox/maps", () => ({
   },
   Camera: "Camera",
   MarkerView: "MarkerView",
+  PointAnnotation: "PointAnnotation",
   LineLayer: "LineLayer",
   CircleLayer: "CircleLayer",
   SymbolLayer: "SymbolLayer",
@@ -51,6 +68,7 @@ jest.mock("../../../context/FieldMapContext", () => ({
     mission: mockMissionSnapshot,
     markingPressRef: mockMarkingPressRef,
     missionPressRef: mockMissionPressRef,
+    missionMoveHandlersRef: mockMissionMoveHandlersRef,
     sharedCamera: null,
     setSharedCamera: jest.fn(),
   }),
@@ -77,6 +95,7 @@ describe("FieldMapHost onPress dispatching", () => {
     mockActiveSurface = "mission";
     mockMarkingPressRef.current = null;
     mockMissionPressRef.current = null;
+    mockMissionMoveHandlersRef.current = null;
     mockMarkingSnapshot = { waypoints: [] };
     mockMissionSnapshot = { waypoints: [] };
   });
@@ -243,5 +262,66 @@ describe("FieldMapHost onPress dispatching", () => {
       [80.22, 13.02],
       [80.23, 13.03],
     ]);
+  });
+
+  it("renders draggable PointAnnotations in Move Point mode and dispatches drag + tap selection", () => {
+    const onSelectPoint = jest.fn();
+    const onDragPoint = jest.fn();
+    const onDragPointEnd = jest.fn();
+    const onDragStateChange = jest.fn();
+    const onMissionPress = jest.fn();
+
+    mockActiveSurface = "mission";
+    mockMissionPressRef.current = onMissionPress;
+    mockMissionMoveHandlersRef.current = {
+      onSelectPoint,
+      onDragPoint,
+      onDragPointEnd,
+      onDragStateChange,
+    };
+    mockMissionSnapshot = {
+      isDraft: true,
+      isMovePointMode: true,
+      selectedMoveIndex: 1,
+      waypoints: [
+        { lat: 13.01, lon: 80.21, sn: 1 },
+        { lat: 13.02, lon: 80.22, sn: 2 },
+      ],
+      trajectoryPoints: [
+        { latitude: 13.01, longitude: 80.21 },
+        { latitude: 13.02, longitude: 80.22 },
+      ],
+    };
+
+    let renderer: any;
+    act(() => {
+      renderer = TestRenderer.create(<FieldMapHost />);
+    });
+
+    const annotations = renderer.root.findAllByType("PointAnnotation");
+    expect(annotations).toHaveLength(2);
+    expect(annotations[1].props.draggable).toBe(true);
+    expect(annotations[1].props.selected).toBe(true);
+
+    // Drag lifecycle: start -> drag -> end
+    act(() => {
+      annotations[1].props.onDragStart();
+      annotations[1].props.onDrag({ geometry: { coordinates: [80.225, 13.025] } });
+      annotations[1].props.onDragEnd({ geometry: { coordinates: [80.23, 13.03] } });
+    });
+
+    expect(onSelectPoint).toHaveBeenCalledWith(1);
+    expect(onDragStateChange).toHaveBeenNthCalledWith(1, true);
+    expect(onDragStateChange).toHaveBeenNthCalledWith(2, false);
+    expect(onDragPoint).toHaveBeenCalledWith(1, { latitude: 13.025, longitude: 80.225 });
+    expect(onDragPointEnd).toHaveBeenCalledWith(1, { latitude: 13.03, longitude: 80.23 });
+
+    // Tap-to-select guard prevents an immediate MapView.onPress in the same tap window
+    act(() => {
+      annotations[0].props.onSelected();
+      capturedMapViewProps.onPress({ geometry: { coordinates: [80.21, 13.01] } });
+    });
+    expect(onSelectPoint).toHaveBeenCalledWith(0);
+    expect(onMissionPress).not.toHaveBeenCalled();
   });
 });

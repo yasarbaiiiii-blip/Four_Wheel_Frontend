@@ -15,6 +15,7 @@ import type {
 
 import {
   PX4_MISSION,
+  PX4_REMOTE,
 } from "../config/px4Endpoints";
 
 import {
@@ -44,6 +45,8 @@ export type MissionExecutionMode =
   | "MANUAL";
 
 export type MissionMarkingTool = "LASER" | "SPRAY";
+
+export type RemoteState = "OFF" | "ARMING" | "ON" | "DISARMING";
 
 export interface MissionUploadOptions {
   file: DocumentPickerAsset;
@@ -156,6 +159,17 @@ export interface MissionRuntimeState {
   asking_operator?: boolean;
   ask_point_id?: string | null;
   ask_radial_mm?: number | null;
+  retry_enabled?: boolean;
+
+  /** Remote teleoperation state & limits reported by rover backend */
+  remote_state?: RemoteState | string | null;
+  remote_available?: boolean;
+  remote_max_speed_mps?: number | null;
+  remote_max_turn_radps?: number | null;
+
+  /** Configurable mission speeds (m/s) */
+  cruise_mps?: number | null;
+  reverse_speed_mps?: number | null;
 
   /** Reason the run ended: COMPLETED or OPERATOR_STOP. */
   run_end?: "COMPLETED" | "OPERATOR_STOP" | string | null;
@@ -302,6 +316,9 @@ export interface MissionControlResponse {
     | "stop"
     | "clear"
     | "restore"
+    | "retry"
+    | "speeds"
+    | "remote"
     | string;
 
   message?: string;
@@ -884,6 +901,48 @@ export async function setMissionMarkingTool(
   });
 }
 
+export interface MissionSpeedsUpdate {
+  cruise_mps?: number;
+  reverse_speed_mps?: number;
+}
+
+/** Toggle automatic retry when a stop is more than 30 mm off target. */
+export async function setMissionRetry(
+  enabled: boolean,
+): Promise<MissionControlResponse> {
+  return apiPost<MissionControlResponse>(PX4_MISSION.RETRY, {
+    enabled,
+  });
+}
+
+/** Configure mission cruise and reverse speeds (applied when mission is idle). */
+export async function setMissionSpeeds(
+  speeds: MissionSpeedsUpdate,
+): Promise<MissionControlResponse> {
+  const payload: MissionSpeedsUpdate = {};
+  if (typeof speeds.cruise_mps === "number" && Number.isFinite(speeds.cruise_mps)) {
+    payload.cruise_mps = Number(speeds.cruise_mps.toFixed(2));
+  }
+  if (typeof speeds.reverse_speed_mps === "number" && Number.isFinite(speeds.reverse_speed_mps)) {
+    payload.reverse_speed_mps = Number(speeds.reverse_speed_mps.toFixed(2));
+  }
+  if (Object.keys(payload).length === 0) {
+    throw new Error("At least one speed parameter (cruise_mps or reverse_speed_mps) is required.");
+  }
+  return apiPost<MissionControlResponse>(PX4_MISSION.SPEEDS, payload);
+}
+
+/** Arm or disarm rover remote drive control (POST /api/remote). */
+export async function setRemoteEnabled(
+  enabled: boolean,
+): Promise<MissionControlResponse> {
+  return apiPost<MissionControlResponse>(
+    PX4_REMOTE.TOGGLE,
+    { enabled },
+    { timeoutMs: 20_000 },
+  );
+}
+
 /** Persist the currently backend-confirmed execution mode and marking tool. */
 export async function saveMissionDefaults(): Promise<MissionControlResponse> {
   return apiPost<MissionControlResponse>(PX4_MISSION.DEFAULTS);
@@ -980,6 +1039,7 @@ export default {
   prepareMission,
   setMissionExecutionMode,
   setMissionMarkingTool,
+  setMissionRetry,
   saveMissionDefaults,
 
   startMission,

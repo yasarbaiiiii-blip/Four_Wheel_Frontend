@@ -89,6 +89,7 @@ jest.mock("../../services/missionApi", () => ({
   getMissionStatus: jest.fn(),
   saveMissionDefaults: jest.fn(),
   setMissionMarkingTool: jest.fn(),
+  setMissionRetry: jest.fn(),
 }));
 
 import {

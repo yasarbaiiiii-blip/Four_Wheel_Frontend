@@ -12,6 +12,7 @@ import {
   Camera,
   MapView,
   MarkerView,
+  PointAnnotation,
 } from "@rnmapbox/maps";
 import { RoverVehicleIcon } from "./RoverVehicleIcon";
 import { NativeTrajectoryLayer, NativeWaypointLayer } from "./NativeMapLayers";
@@ -93,6 +94,17 @@ function isValidLngLat(lon: unknown, lat: unknown): lon is number {
   );
 }
 
+function extractPointAnnotationCoord(
+  payload: any,
+): { latitude: number; longitude: number } | null {
+  const coords = payload?.geometry?.coordinates;
+  if (!Array.isArray(coords) || coords.length < 2) return null;
+  const lon = Number(coords[0]);
+  const lat = Number(coords[1]);
+  if (!isValidLngLat(lon, lat)) return null;
+  return { latitude: lat, longitude: lon };
+}
+
 const FieldMapHostBase: React.FC = () => {
   const {
     activeSurface,
@@ -100,6 +112,7 @@ const FieldMapHostBase: React.FC = () => {
     mission,
     markingPressRef,
     missionPressRef,
+    missionMoveHandlersRef,
     sharedCamera,
     setSharedCamera,
   } = useFieldMap();
@@ -115,6 +128,7 @@ const FieldMapHostBase: React.FC = () => {
   const initialCenterRef = useRef<[number, number] | null>(null);
   const didFitRef = useRef(false);
   const lastRoverTs = useRef(0);
+  const lastWaypointTapAtRef = useRef(0);
   const [mapStyle, setMapStyle] = useState<MapStyleMode>("satellite");
   const [rover, setRover] = useState({
     lat: 0,
@@ -167,6 +181,12 @@ const FieldMapHostBase: React.FC = () => {
   ]);
 
   const snapshot = activeSurface === "marking" ? marking : mission;
+  const isMovePointMode =
+    activeSurface === "mission" && Boolean(snapshot.isMovePointMode);
+  const selectedMoveIndex =
+    isMovePointMode && typeof snapshot.selectedMoveIndex === "number"
+      ? snapshot.selectedMoveIndex
+      : null;
   const fallbackSnapshot =
     snapshot.waypoints.length > 0
       ? snapshot
@@ -220,46 +240,66 @@ const FieldMapHostBase: React.FC = () => {
     }
   }, [activeClusterInfo, clusterBarAnim]);
 
-  const handleWaypointPress = useCallback((event: any) => {
-    const feature = event?.features?.[0];
-    if (!feature || !feature.properties) return;
-    const { clusterSize, clusterPoints, clusterMembers, sequence, sn } = feature.properties;
-    const count = Number(clusterSize) || 1;
-    const seqStr = String(clusterPoints || sequence || "");
+  const handleWaypointPress = useCallback(
+    (event: any) => {
+      const feature = event?.features?.[0];
+      if (!feature || !feature.properties) return;
+      lastWaypointTapAtRef.current = Date.now();
+      const { clusterSize, clusterPoints, clusterMembers, sequence, sn } =
+        feature.properties;
+      const count = Number(clusterSize) || 1;
+      const seqStr = String(clusterPoints || sequence || "");
 
-    let members: OrbitClusterMember[] = [];
-    if (clusterMembers) {
-      try {
-        members = JSON.parse(clusterMembers);
-      } catch {}
-    }
-    if (members.length === 0) {
-      members = [
-        {
-          sn: Number(sn) || 0,
-          sequence: Number(sequence) || 1,
-          status: "pending",
-          lat: feature.geometry?.coordinates?.[1],
-          lon: feature.geometry?.coordinates?.[0],
-        },
-      ];
-    }
-
-    if (count > 1) {
-      setActiveOrbitMembers(members);
-      setIsOrbitOpen(true);
-      const coords = feature.geometry?.coordinates;
-      if (coords && coords.length >= 2 && isValidLngLat(coords[0], coords[1])) {
-        cameraRef.current?.flyTo([coords[0], coords[1]], 350);
+      if (isMovePointMode && count === 1) {
+        const index =
+          typeof feature.id === "number"
+            ? feature.id
+            : Number(sequence) - 1;
+        if (Number.isInteger(index) && index >= 0) {
+          missionMoveHandlersRef?.current?.onSelectPoint?.(index);
+        }
+        return;
       }
-    } else {
-      setActiveClusterInfo({
-        clusterSize: 1,
-        sequences: seqStr,
-        sn: Number(sn) || 0,
-      });
-    }
-  }, []);
+
+      let members: OrbitClusterMember[] = [];
+      if (clusterMembers) {
+        try {
+          members = JSON.parse(clusterMembers);
+        } catch {}
+      }
+      if (members.length === 0) {
+        members = [
+          {
+            sn: Number(sn) || 0,
+            sequence: Number(sequence) || 1,
+            status: "pending",
+            lat: feature.geometry?.coordinates?.[1],
+            lon: feature.geometry?.coordinates?.[0],
+          },
+        ];
+      }
+
+      if (count > 1) {
+        setActiveOrbitMembers(members);
+        setIsOrbitOpen(true);
+        const coords = feature.geometry?.coordinates;
+        if (
+          coords &&
+          coords.length >= 2 &&
+          isValidLngLat(coords[0], coords[1])
+        ) {
+          cameraRef.current?.flyTo([coords[0], coords[1]], 350);
+        }
+      } else {
+        setActiveClusterInfo({
+          clusterSize: 1,
+          sequences: seqStr,
+          sn: Number(sn) || 0,
+        });
+      }
+    },
+    [isMovePointMode, missionMoveHandlersRef],
+  );
 
   const missionCtx = useContext(MissionContext);
   const missionWaypoints = missionCtx?.missionWaypoints ?? [];
@@ -557,10 +597,13 @@ const FieldMapHostBase: React.FC = () => {
       if (activeSurface === "marking") {
         markingPressRef.current?.(coord);
       } else if (activeSurface === "mission") {
+        if (isMovePointMode && Date.now() - lastWaypointTapAtRef.current < 180) {
+          return;
+        }
         missionPressRef.current?.(coord);
       }
     },
-    [activeSurface, markingPressRef, missionPressRef],
+    [activeSurface, isMovePointMode, markingPressRef, missionPressRef],
   );
 
   const handleCameraChanged = useCallback(
@@ -686,37 +729,108 @@ const FieldMapHostBase: React.FC = () => {
           )}
 
           {waypointCollection.features.length <= MAX_VISIBLE_WAYPOINT_OVERLAYS &&
-            waypointCollection.features.map((feature) => {
-              const { active, completed, skipped, failed, sequence } =
-                feature.properties;
-              const borderColor = failed
-                ? "#D94A42"
-                : skipped
-                  ? "#8FA1BC"
-                  : completed
-                    ? "#16B980"
-                    : active
-                      ? "#1475EE"
-                      : "#1475EE";
-              return (
-                <MarkerView
-                  key={`field-point-overlay-${feature.id}`}
-                  coordinate={feature.geometry.coordinates as [number, number]}
-                  anchor={{ x: 0.5, y: 0.5 }}
-                  allowOverlap
-                  style={styles.waypointOverlayHost}
-                >
-                  <View
-                    pointerEvents="none"
-                    style={[styles.waypointOverlayCircle, { borderColor }]}
-                  >
-                    <Text style={styles.waypointOverlayText}>
-                      {String(sequence)}
-                    </Text>
-                  </View>
-                </MarkerView>
-              );
-            })}
+            (isMovePointMode && PointAnnotation != null
+              ? waypointCollection.features.map((feature) => {
+                  const pointIndex = Number(feature.id);
+                  const { sequence } = feature.properties;
+                  const isSelectedMove = selectedMoveIndex === pointIndex;
+                  return (
+                    <PointAnnotation
+                      key={`field-point-move-${feature.id}`}
+                      id={`field-point-move-${feature.id}`}
+                      coordinate={
+                        feature.geometry.coordinates as [number, number]
+                      }
+                      anchor={{ x: 0.5, y: 0.5 }}
+                      selected={isSelectedMove}
+                      draggable
+                      onSelected={() => {
+                        lastWaypointTapAtRef.current = Date.now();
+                        missionMoveHandlersRef?.current?.onSelectPoint?.(
+                          pointIndex,
+                        );
+                      }}
+                      onDragStart={() => {
+                        lastWaypointTapAtRef.current = Date.now();
+                        missionMoveHandlersRef?.current?.onSelectPoint?.(
+                          pointIndex,
+                        );
+                        missionMoveHandlersRef?.current?.onDragStateChange?.(
+                          true,
+                        );
+                      }}
+                      onDrag={(payload: any) => {
+                        const coord = extractPointAnnotationCoord(payload);
+                        if (coord) {
+                          missionMoveHandlersRef?.current?.onDragPoint?.(
+                            pointIndex,
+                            coord,
+                          );
+                        }
+                      }}
+                      onDragEnd={(payload: any) => {
+                        lastWaypointTapAtRef.current = Date.now();
+                        missionMoveHandlersRef?.current?.onDragStateChange?.(
+                          false,
+                        );
+                        const coord = extractPointAnnotationCoord(payload);
+                        if (coord) {
+                          missionMoveHandlersRef?.current?.onDragPointEnd?.(
+                            pointIndex,
+                            coord,
+                          );
+                        }
+                      }}
+                    >
+                      <View
+                        collapsable={false}
+                        style={[
+                          styles.waypointOverlayCircle,
+                          isSelectedMove
+                            ? styles.waypointOverlayMoveSelected
+                            : styles.waypointOverlayMovable,
+                        ]}
+                      >
+                        <Text style={styles.waypointOverlayText}>
+                          {String(sequence)}
+                        </Text>
+                      </View>
+                    </PointAnnotation>
+                  );
+                })
+              : waypointCollection.features.map((feature) => {
+                  const { active, completed, skipped, failed, sequence } =
+                    feature.properties;
+                  const borderColor = failed
+                    ? "#D94A42"
+                    : skipped
+                      ? "#8FA1BC"
+                      : completed
+                        ? "#16B980"
+                        : active
+                          ? "#1475EE"
+                          : "#1475EE";
+                  return (
+                    <MarkerView
+                      key={`field-point-overlay-${feature.id}`}
+                      coordinate={
+                        feature.geometry.coordinates as [number, number]
+                      }
+                      anchor={{ x: 0.5, y: 0.5 }}
+                      allowOverlap
+                      style={styles.waypointOverlayHost}
+                    >
+                      <View
+                        pointerEvents="none"
+                        style={[styles.waypointOverlayCircle, { borderColor }]}
+                      >
+                        <Text style={styles.waypointOverlayText}>
+                          {String(sequence)}
+                        </Text>
+                      </View>
+                    </MarkerView>
+                  );
+                }))}
 
           {hasRoverPosition && (
             <MarkerView
@@ -788,6 +902,18 @@ const FieldMapHostBase: React.FC = () => {
       <RadialOrbitDial
         visible={isOrbitOpen}
         members={activeOrbitMembers}
+        onSelectMember={
+          isMovePointMode
+            ? (member) => {
+                const index = Number(member.sequence) - 1;
+                if (Number.isInteger(index) && index >= 0) {
+                  lastWaypointTapAtRef.current = Date.now();
+                  missionMoveHandlersRef?.current?.onSelectPoint?.(index);
+                }
+                setIsOrbitOpen(false);
+              }
+            : undefined
+        }
         onClose={() => setIsOrbitOpen(false)}
       />
 
@@ -839,6 +965,15 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.34,
     shadowRadius: 3,
     elevation: 6,
+  },
+  waypointOverlayMovable: {
+    borderColor: "#0EA5E9",
+    backgroundColor: "#F0F9FF",
+  },
+  waypointOverlayMoveSelected: {
+    borderColor: "#F59E0B",
+    backgroundColor: "#FEF3C7",
+    borderWidth: 4,
   },
   waypointOverlayText: {
     color: "#0F172A",

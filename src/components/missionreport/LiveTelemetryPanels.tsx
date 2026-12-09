@@ -108,7 +108,6 @@ function selectRppDebug(s: LiveTelemetrySnapshot) {
     guidance: t.rpp_guidance_bearing_deg,
     headingError: t.rpp_heading_error_deg,
     distance: t.rpp_distance_to_goal_m,
-    elevation: t.global?.alt_rel ?? null,
   };
 }
 
@@ -147,7 +146,6 @@ export const LiveAccuracyMonitorPanel: React.FC<
       targetHeadingDeg={rpp.guidance}
       headingErrorDeg={rpp.headingError}
       distanceToGoalM={rpp.distance}
-      elevationM={rpp.elevation}
       onClose={onClose}
     />
   );

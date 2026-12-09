@@ -80,6 +80,8 @@ export const PX4_MISSION = {
   // Mission execution mode.
   EXECUTION_MODE: "/api/mission/execution-mode",
   MARKING_TOOL: "/api/mission/marking-tool",
+  RETRY: "/api/mission/retry",
+  SPEEDS: "/api/mission/speeds",
   DEFAULTS: "/api/mission/defaults",
 
   // Mission controls.
@@ -254,6 +256,8 @@ export const PX4_SOCKET_EVENTS = {
     "joystick_error",
   EMERGENCY_STOP:
     "emergency_stop",
+  REMOTE_DRIVE:
+    "remote_drive",
   JOYSTICK_ACQUIRE:
     "joystick_acquire",
   JOYSTICK_COMMAND:
@@ -267,12 +271,18 @@ export type Px4SocketEvent =
     keyof typeof PX4_SOCKET_EVENTS
   ];
 
+export const PX4_REMOTE = {
+  TOGGLE: "/api/remote",
+  DRIVE: "/api/remote/drive",
+} as const;
+
 export default {
   PX4_AUTH,
   PX4_SYSTEM,
   PX4_TELEMETRY,
   PX4_VEHICLE,
   PX4_MISSION,
+  PX4_REMOTE,
   PX4_PATH,
   PX4_RTK,
   PX4_SPRAY,

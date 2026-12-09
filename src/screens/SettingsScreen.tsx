@@ -32,6 +32,8 @@ import {
   getMissionStatus,
   saveMissionDefaults,
   setMissionMarkingTool as sendMissionMarkingTool,
+  setMissionRetry,
+  setMissionSpeeds,
 } from "../services/missionApi";
 import {
   ObstacleView,
@@ -167,6 +169,16 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
   const [missionDefaultSummary, setMissionDefaultSummary] = useState("");
   const [isSavingMissionMode, setIsSavingMissionMode] = useState(false);
 
+  // Mission Point Retry State (rover-owned; resets to ON on rover restart)
+  const [retryEnabled, setRetryEnabled] = useState<boolean | null>(null);
+  const [backendMissionState, setBackendMissionState] = useState<string | null>(null);
+  const [isSavingRetry, setIsSavingRetry] = useState(false);
+
+  // Configurable Mission Speeds (rover-owned; Cruise 0.20-1.00 m/s, Reverse 0.10-0.30 m/s)
+  const [cruiseMps, setCruiseMps] = useState<number | null>(null);
+  const [reverseSpeedMps, setReverseSpeedMps] = useState<number | null>(null);
+  const [isSavingSpeeds, setIsSavingSpeeds] = useState(false);
+
   // MAVLink Param Browser State
   const [showParamBrowser, setShowParamBrowser] = useState(false);
 
@@ -187,6 +199,21 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
       const response = await getMissionStatus();
       if (!response.success) return;
       const mission = response.mission;
+      if (typeof mission.retry_enabled === "boolean") {
+        setRetryEnabled(mission.retry_enabled);
+      }
+      if (typeof mission.cruise_mps === "number" && Number.isFinite(mission.cruise_mps)) {
+        setCruiseMps(Number(mission.cruise_mps.toFixed(2)));
+      }
+      if (
+        typeof mission.reverse_speed_mps === "number" &&
+        Number.isFinite(mission.reverse_speed_mps)
+      ) {
+        setReverseSpeedMps(Number(mission.reverse_speed_mps.toFixed(2)));
+      }
+      if (typeof mission.state === "string") {
+        setBackendMissionState(mission.state.toUpperCase());
+      }
       const tool = mission.marking_tool;
       if (tool === "LASER" || tool === "SPRAY") {
         setMissionMarkingTool(tool);
@@ -445,6 +472,29 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
           "Error",
           `Failed to toggle LED controller: ${event.message || "Unknown error"}`,
         );
+      } else {
+        const missionPayload =
+          event?.mission && typeof event.mission === "object"
+            ? event.mission
+            : event;
+        if (typeof missionPayload?.retry_enabled === "boolean") {
+          setRetryEnabled(missionPayload.retry_enabled);
+        }
+        if (
+          typeof missionPayload?.cruise_mps === "number" &&
+          Number.isFinite(missionPayload.cruise_mps)
+        ) {
+          setCruiseMps(Number(missionPayload.cruise_mps.toFixed(2)));
+        }
+        if (
+          typeof missionPayload?.reverse_speed_mps === "number" &&
+          Number.isFinite(missionPayload.reverse_speed_mps)
+        ) {
+          setReverseSpeedMps(Number(missionPayload.reverse_speed_mps.toFixed(2)));
+        }
+        if (typeof missionPayload?.state === "string") {
+          setBackendMissionState(missionPayload.state.toUpperCase());
+        }
       }
     });
 
@@ -559,6 +609,105 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
   };
 
 
+
+  const isRetryMissionLocked = React.useMemo(() => {
+    if (backendMissionState !== null) {
+      return !["EMPTY", "READY", "COMPLETED", "STOPPED"].includes(backendMissionState);
+    }
+    return isMissionActive;
+  }, [backendMissionState, isMissionActive]);
+
+  const handleRetryToggle = async (enabled: boolean) => {
+    if (isSavingRetry || isRetryMissionLocked) return;
+    const previous = retryEnabled;
+    setIsSavingRetry(true);
+    try {
+      const response = await setMissionRetry(enabled);
+      if (!response.success) {
+        throw new Error(response.message || "Could not change retry setting.");
+      }
+      const nextValue =
+        typeof response.mission?.retry_enabled === "boolean"
+          ? response.mission.retry_enabled
+          : enabled;
+      setRetryEnabled(nextValue);
+      if (typeof response.mission?.state === "string") {
+        setBackendMissionState(response.mission.state.toUpperCase());
+      }
+      setSuccessMessage(nextValue ? "Retry enabled" : "Retry disabled");
+      setTimeout(() => setSuccessMessage(""), 3000);
+    } catch (error) {
+      setRetryEnabled(previous);
+      Alert.alert(
+        "Retry Not Changed",
+        error instanceof Error ? error.message : "The rover did not accept the change.",
+      );
+      void loadMissionMode();
+    } finally {
+      setIsSavingRetry(false);
+    }
+  };
+
+  const handleSpeedStep = async (
+    field: "cruise_mps" | "reverse_speed_mps",
+    delta: number,
+  ) => {
+    if (isSavingSpeeds || isRetryMissionLocked || connectionState !== "connected") {
+      return;
+    }
+
+    const isCruise = field === "cruise_mps";
+    const min = isCruise ? 0.2 : 0.1;
+    const max = isCruise ? 1.0 : 0.3;
+    const prevValue = isCruise ? cruiseMps : reverseSpeedMps;
+    if (prevValue === null) return;
+
+    const rawNext = Math.round((prevValue + delta) * 20) / 20;
+    const nextValue = Number(Math.min(max, Math.max(min, rawNext)).toFixed(2));
+    if (nextValue === prevValue) return;
+
+    if (isCruise) setCruiseMps(nextValue);
+    else setReverseSpeedMps(nextValue);
+
+    setIsSavingSpeeds(true);
+    try {
+      const response = await setMissionSpeeds(
+        isCruise ? { cruise_mps: nextValue } : { reverse_speed_mps: nextValue },
+      );
+      if (!response.success) {
+        throw new Error(response.message || "Could not update speed setting.");
+      }
+      if (
+        typeof response.mission?.cruise_mps === "number" &&
+        Number.isFinite(response.mission.cruise_mps)
+      ) {
+        setCruiseMps(Number(response.mission.cruise_mps.toFixed(2)));
+      }
+      if (
+        typeof response.mission?.reverse_speed_mps === "number" &&
+        Number.isFinite(response.mission.reverse_speed_mps)
+      ) {
+        setReverseSpeedMps(Number(response.mission.reverse_speed_mps.toFixed(2)));
+      }
+      if (typeof response.mission?.state === "string") {
+        setBackendMissionState(response.mission.state.toUpperCase());
+      }
+      setSuccessMessage(
+        `${isCruise ? "Cruise" : "Reverse"} speed set to ${nextValue.toFixed(2)} m/s`,
+      );
+      setTimeout(() => setSuccessMessage(""), 3000);
+    } catch (error) {
+      if (isCruise) setCruiseMps(prevValue);
+      else setReverseSpeedMps(prevValue);
+      Alert.alert(
+        "Speed Not Changed",
+        error instanceof Error ? error.message : "The rover did not accept the speed change.",
+      );
+      void loadMissionMode();
+    } finally {
+      setIsSavingSpeeds(false);
+    }
+  };
 
   const handleObstacleDetectionToggle = async (enabled: boolean) => {
     setIsLoadingObstacle(true);
@@ -790,9 +939,211 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
                 showsVerticalScrollIndicator={false}
               >
 
-              {/* Spray Category (Consolidates Spray Actuator & PWM Tuning) */}
+              {/* Spray Category (Consolidates Retry Switch, Spray Actuator & PWM Tuning) */}
               {selectedCategory === "mission" && (
-                <View style={styles.detailCard}>
+                <>
+                  <View style={styles.detailCard}>
+                    <View style={styles.cardHeader}>
+                      <View style={styles.cardHeaderLeft}>
+                        <View style={styles.cardHeaderIconBadge}>
+                          <AppIcon name="categoryMission" size="lg" color="#1475EE" />
+                        </View>
+                        <View>
+                          <Text style={styles.cardEyebrow}>MISSION</Text>
+                          <Text style={styles.cardTitle}>Retry</Text>
+                        </View>
+                      </View>
+                      {isSavingRetry ? (
+                        <ActivityIndicator color="#1475EE" />
+                      ) : (
+                        <Switch
+                          value={retryEnabled ?? true}
+                          onValueChange={(value) => void handleRetryToggle(value)}
+                          disabled={
+                            isSavingRetry ||
+                            connectionState !== "connected" ||
+                            retryEnabled === null ||
+                            isRetryMissionLocked
+                          }
+                          trackColor={{ false: "#CBD5E1", true: "#1475EE" }}
+                          thumbColor="#FFFFFF"
+                          accessibilityLabel="Retry"
+                        />
+                      )}
+                    </View>
+
+                    <View style={styles.settingRow}>
+                      <View style={styles.settingInfo}>
+                        <Text style={styles.settingLabel}>Retry points over 30 mm</Text>
+                        <Text style={styles.settingDescription}>
+                          Reverses and retries once if a stop is over 30 mm. When OFF, 31–35 mm asks to mark or skip.
+                        </Text>
+                      </View>
+                    </View>
+
+                    {isRetryMissionLocked && (
+                      <View style={styles.warningBox}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <AppIcon name="warning" size="xs" color="#B45309" />
+                          <Text style={styles.warningText}>
+                            Stop the mission to change
+                          </Text>
+                        </View>
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={styles.detailCard}>
+                    <View style={styles.cardHeader}>
+                      <View style={styles.cardHeaderLeft}>
+                        <View style={styles.cardHeaderIconBadge}>
+                          <AppIcon name="categoryMission" size="lg" color="#1475EE" />
+                        </View>
+                        <View>
+                          <Text style={styles.cardEyebrow}>MISSION</Text>
+                          <Text style={styles.cardTitle}>Mission Speeds</Text>
+                        </View>
+                      </View>
+                      {isSavingSpeeds && <ActivityIndicator color="#1475EE" />}
+                    </View>
+
+                    <Text style={styles.cardDescription}>
+                      Set rover autonomous forward cruise (0.20–1.00 m/s) and reverse retry speed (0.10–0.30 m/s).
+                    </Text>
+
+                    <View style={styles.speedRowCard}>
+                      <View style={styles.speedInfo}>
+                        <Text style={styles.settingLabel}>Cruise speed</Text>
+                        <Text style={styles.speedRangeHint}>Range: 0.20 – 1.00 m/s · Step 0.05</Text>
+                      </View>
+                      <View style={styles.speedStepper}>
+                        <TouchableOpacity
+                          style={[
+                            styles.speedStepButton,
+                            (isSavingSpeeds ||
+                              isRetryMissionLocked ||
+                              connectionState !== "connected" ||
+                              cruiseMps === null ||
+                              cruiseMps <= 0.2) &&
+                              styles.disabledControl,
+                          ]}
+                          disabled={
+                            isSavingSpeeds ||
+                            isRetryMissionLocked ||
+                            connectionState !== "connected" ||
+                            cruiseMps === null ||
+                            cruiseMps <= 0.2
+                          }
+                          onPress={() => void handleSpeedStep("cruise_mps", -0.05)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Decrease cruise speed"
+                        >
+                          <Text style={styles.speedStepButtonText}>−0.05</Text>
+                        </TouchableOpacity>
+                        <View style={styles.speedValuePill}>
+                          <Text style={styles.speedValueText}>
+                            {cruiseMps !== null ? `${cruiseMps.toFixed(2)} m/s` : "—"}
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          style={[
+                            styles.speedStepButton,
+                            (isSavingSpeeds ||
+                              isRetryMissionLocked ||
+                              connectionState !== "connected" ||
+                              cruiseMps === null ||
+                              cruiseMps >= 1.0) &&
+                              styles.disabledControl,
+                          ]}
+                          disabled={
+                            isSavingSpeeds ||
+                            isRetryMissionLocked ||
+                            connectionState !== "connected" ||
+                            cruiseMps === null ||
+                            cruiseMps >= 1.0
+                          }
+                          onPress={() => void handleSpeedStep("cruise_mps", 0.05)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Increase cruise speed"
+                        >
+                          <Text style={styles.speedStepButtonText}>+0.05</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    <View style={[styles.speedRowCard, { marginTop: 10 }]}>
+                      <View style={styles.speedInfo}>
+                        <Text style={styles.settingLabel}>Reverse speed</Text>
+                        <Text style={styles.speedRangeHint}>Range: 0.10 – 0.30 m/s · Step 0.05</Text>
+                      </View>
+                      <View style={styles.speedStepper}>
+                        <TouchableOpacity
+                          style={[
+                            styles.speedStepButton,
+                            (isSavingSpeeds ||
+                              isRetryMissionLocked ||
+                              connectionState !== "connected" ||
+                              reverseSpeedMps === null ||
+                              reverseSpeedMps <= 0.1) &&
+                              styles.disabledControl,
+                          ]}
+                          disabled={
+                            isSavingSpeeds ||
+                            isRetryMissionLocked ||
+                            connectionState !== "connected" ||
+                            reverseSpeedMps === null ||
+                            reverseSpeedMps <= 0.1
+                          }
+                          onPress={() => void handleSpeedStep("reverse_speed_mps", -0.05)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Decrease reverse speed"
+                        >
+                          <Text style={styles.speedStepButtonText}>−0.05</Text>
+                        </TouchableOpacity>
+                        <View style={styles.speedValuePill}>
+                          <Text style={styles.speedValueText}>
+                            {reverseSpeedMps !== null ? `${reverseSpeedMps.toFixed(2)} m/s` : "—"}
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          style={[
+                            styles.speedStepButton,
+                            (isSavingSpeeds ||
+                              isRetryMissionLocked ||
+                              connectionState !== "connected" ||
+                              reverseSpeedMps === null ||
+                              reverseSpeedMps >= 0.3) &&
+                              styles.disabledControl,
+                          ]}
+                          disabled={
+                            isSavingSpeeds ||
+                            isRetryMissionLocked ||
+                            connectionState !== "connected" ||
+                            reverseSpeedMps === null ||
+                            reverseSpeedMps >= 0.3
+                          }
+                          onPress={() => void handleSpeedStep("reverse_speed_mps", 0.05)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Increase reverse speed"
+                        >
+                          <Text style={styles.speedStepButtonText}>+0.05</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    {isRetryMissionLocked && (
+                      <View style={styles.warningBox}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <AppIcon name="warning" size="xs" color="#B45309" />
+                          <Text style={styles.warningText}>
+                            Stop the mission to change
+                          </Text>
+                        </View>
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={styles.detailCard}>
                   <View style={styles.cardHeader}>
                     <View style={styles.cardHeaderLeft}>
                       <View style={styles.cardHeaderIconBadge}>
@@ -875,6 +1226,7 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
                     </View>
                   )}
                 </View>
+                </>
               )}
 
               {/* 4. Obstacle Safety Category */}
@@ -1860,5 +2212,62 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#92400E",
     lineHeight: 18,
+  },
+  speedRowCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 12,
+  },
+  speedInfo: {
+    flex: 1,
+  },
+  speedRangeHint: {
+    fontSize: 12,
+    color: "#64748B",
+    fontWeight: "600",
+  },
+  speedStepper: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  speedStepButton: {
+    minWidth: 56,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 10,
+  },
+  speedStepButtonText: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#10244B",
+  },
+  speedValuePill: {
+    minWidth: 88,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: "#EAF3FF",
+    borderWidth: 1,
+    borderColor: "#BFDBFE",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 10,
+  },
+  speedValueText: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#1475EE",
   },
 });

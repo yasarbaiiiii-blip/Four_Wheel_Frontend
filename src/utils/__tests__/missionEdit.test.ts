@@ -2,6 +2,7 @@ import type { Waypoint } from "../../components/missionreport/types";
 import {
   addMissionWaypoint,
   MIN_MISSION_POINTS,
+  moveMissionWaypoint,
   removeMissionWaypoint,
   reverseMissionWaypoints,
   sameMissionRoute,
@@ -113,5 +114,38 @@ describe("addMissionWaypoint", () => {
     expect(addMissionWaypoint(input, { lat: 100, lon: 0 })).toBe(input);
     expect(addMissionWaypoint(input, { lat: 0, lon: 200 })).toBe(input);
     expect(addMissionWaypoint(input, { lat: NaN, lon: 0 })).toBe(input);
+  });
+});
+
+describe("moveMissionWaypoint", () => {
+  it("moves only the target waypoint, preserves metadata, and resets progress", () => {
+    const input = [
+      point(1, 10, { block: "B1", row: "R1", pile: "P1", alt: 42, mark: false }),
+      point(2, 20, { block: "B2", row: "R3", pile: "P7", alt: 55, mark: true }),
+      point(3, 30),
+    ];
+    const result = moveMissionWaypoint(input, 1, { lat: 21.5, lon: 121.5 });
+    expect(result).not.toBe(input);
+    expect(result.map((p) => p.sn)).toEqual([1, 2, 3]);
+    expect(result[0].lat).toBe(10);
+    expect(result[1].lat).toBe(21.5);
+    expect(result[1].lon).toBe(121.5);
+    expect(result[1].block).toBe("B2");
+    expect(result[1].row).toBe("R3");
+    expect(result[1].pile).toBe("P7");
+    expect(result[1].alt).toBe(55);
+    expect(result[1].mark).toBe(true);
+    expect(result.every((p) => p.status === "Pending" && p.distance === undefined)).toBe(true);
+    expect(sameMissionRoute(result, input)).toBe(false);
+  });
+
+  it("returns the same reference when coordinates are unchanged, invalid, or index is bad", () => {
+    const input = [point(1, 10), point(2, 20)];
+    expect(moveMissionWaypoint(input, 0, { lat: 10, lon: 110 })).toBe(input);
+    expect(moveMissionWaypoint(input, -1, { lat: 15, lon: 115 })).toBe(input);
+    expect(moveMissionWaypoint(input, 2, { lat: 15, lon: 115 })).toBe(input);
+    expect(moveMissionWaypoint(input, 0, { lat: 0, lon: 0 })).toBe(input);
+    expect(moveMissionWaypoint(input, 0, { lat: 95, lon: 110 })).toBe(input);
+    expect(moveMissionWaypoint(input, 0, { lat: NaN, lon: 110 })).toBe(input);
   });
 });

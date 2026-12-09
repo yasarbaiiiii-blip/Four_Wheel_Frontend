@@ -95,6 +95,20 @@ describe("MissionEditToolbar", () => {
     expect(button("Add Point").props.accessibilityState.selected).toBe(true);
   });
 
+  it("renders Move Point button when onMovePoint is provided and reflects active state", () => {
+    const onMovePoint = jest.fn();
+    const { button } = render(
+      <MissionEditToolbar {...props} onMovePoint={onMovePoint} isMovePointActive={true} />,
+    );
+    const moveBtn = button("Move Point");
+    expect(moveBtn).toBeTruthy();
+    expect(moveBtn.props.accessibilityState.selected).toBe(true);
+    act(() => {
+      moveBtn.props.onPress();
+    });
+    expect(onMovePoint).toHaveBeenCalledTimes(1);
+  });
+
   it("enables Reverse but disables Undo, Redo and Apply on a clean draft", () => {
     const { button } = render(<MissionEditToolbar {...props} />);
     expect(button("Reverse").props.disabled).toBe(false);
@@ -247,5 +261,50 @@ describe("MissionDeckControls", () => {
     const starting = view({ isBusy: true }, { pending: "start" });
     expect(starting.allText()).toContain("STARTING");
     expect(starting.button("Start mission").props.disabled).toBe(true);
+  });
+
+  it("renders Remote switch states: hidden, idle, ARMING, ON, DISARMING, and mission-locked hint", () => {
+    const hidden = view({}, { remoteVisible: false });
+    expect(hidden.allText()).not.toContain("REMOTE");
+
+    const idleToggle = jest.fn();
+    const idle = view(
+      {},
+      {
+        remoteVisible: true,
+        remoteState: "OFF",
+        remoteEnabled: true,
+        onToggleRemote: idleToggle,
+      },
+    );
+    expect(idle.allText()).toContain("REMOTE");
+    expect(idle.button("Remote drive").props.disabled).toBe(false);
+    act(() => idle.button("Remote drive").props.onPress());
+    expect(idleToggle).toHaveBeenCalledTimes(1);
+
+    const arming = view(
+      {},
+      { remoteVisible: true, remoteState: "ARMING", remoteEnabled: true },
+    );
+    expect(arming.allText()).toContain("ARMING");
+    expect(arming.button("Remote drive").props.disabled).toBe(true);
+
+    const active = view(
+      {},
+      { remoteVisible: true, remoteState: "ON", remoteEnabled: true },
+    );
+    expect(active.button("Remote drive").props.accessibilityState.checked).toBe(true);
+
+    const locked = view(
+      { isMissionActive: true },
+      {
+        remoteVisible: true,
+        remoteState: "OFF",
+        remoteEnabled: false,
+        remoteBlockedHint: "Stop the mission to use the remote",
+      },
+    );
+    expect(locked.button("Remote drive").props.disabled).toBe(true);
+    expect(locked.allText()).toContain("Stop the mission to use the remote");
   });
 });
