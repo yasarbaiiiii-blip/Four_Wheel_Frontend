@@ -7,6 +7,8 @@
  * must be folded into the row model and a content revision.
  */
 
+import type { TiltMeasurementSnapshot } from "../services/missionApi";
+
 /**
  * Raw GNSS survey-truth snapshot (backend `accuracy["survey"]`, produced by
  * mission_manager `survey_truth.py`). Sign conventions are the backend's:
@@ -20,6 +22,11 @@ export type MarkingPointSurvey = {
   radial_error_mm?: number | null;
   elevation_m?: number | null;
   reason?: string | null;
+  tilt_used?: boolean;
+  tilt_slope_deg?: number | null;
+  tilt_motor_deg?: number | null;
+  before_tilt?: TiltMeasurementSnapshot | null;
+  after_tilt?: TiltMeasurementSnapshot | null;
 } | null;
 
 export type MarkingPointStatus = {
@@ -104,6 +111,79 @@ export function formatRawGnssAccuracyCells(
   };
 }
 
+function formatDeg(value: number | null): string {
+  if (value === null) return RAW_GNSS_UNAVAILABLE;
+  const prefix = value > 0 ? "+" : "";
+  return `${prefix}${value.toFixed(2)}°`;
+}
+
+export interface PointInspectionParts {
+  mm: string;
+  axes: string | null;
+  coords: string | null;
+}
+
+export function formatPointInspectionParts(
+  snapshot:
+    | {
+        available?: boolean;
+        overall_accuracy_mm?: number | null;
+        radial_error_mm?: number | null;
+        along_track_error_mm?: number | null;
+        cross_track_error_mm?: number | null;
+        latitude_deg?: number | null;
+        longitude_deg?: number | null;
+        stopped_latitude_deg?: number | null;
+        stopped_longitude_deg?: number | null;
+      }
+    | null
+    | undefined,
+): PointInspectionParts | null {
+  if (!snapshot || snapshot.available !== true) return null;
+  const mm = formatUnsignedMm(
+    finiteNumber(snapshot.overall_accuracy_mm ?? snapshot.radial_error_mm),
+  );
+  const alongNum = finiteNumber(snapshot.along_track_error_mm);
+  const crossNum = finiteNumber(snapshot.cross_track_error_mm);
+  const axes =
+    alongNum !== null || crossNum !== null
+      ? `Along ${formatSignedMm(alongNum)} · Cross ${formatSignedMm(crossNum)}`
+      : null;
+  const lat = finiteNumber(snapshot.latitude_deg ?? snapshot.stopped_latitude_deg);
+  const lon = finiteNumber(snapshot.longitude_deg ?? snapshot.stopped_longitude_deg);
+  const coords =
+    lat !== null && lon !== null ? `${lat.toFixed(6)}, ${lon.toFixed(6)}` : null;
+  return { mm, axes, coords };
+}
+
+export function formatTiltSnapshotSummary(
+  snapshot: TiltMeasurementSnapshot | null | undefined,
+): string | null {
+  if (!snapshot || snapshot.available !== true) return null;
+  const overall = formatUnsignedMm(
+    finiteNumber(snapshot.overall_accuracy_mm ?? snapshot.radial_error_mm),
+  );
+  const along = formatSignedMm(finiteNumber(snapshot.along_track_error_mm));
+  const cross = formatSignedMm(finiteNumber(snapshot.cross_track_error_mm));
+  const lat = finiteNumber(snapshot.latitude_deg);
+  const lon = finiteNumber(snapshot.longitude_deg);
+  const coords =
+    lat !== null && lon !== null
+      ? ` @ ${lat.toFixed(6)}, ${lon.toFixed(6)}`
+      : "";
+  return `${overall} (Along ${along}, Cross ${cross})${coords}`;
+}
+
+export function formatTiltAnglesSummary(
+  survey: MarkingPointSurvey | undefined,
+): string | null {
+  if (!survey?.tilt_used) return null;
+  const slope = finiteNumber(survey.tilt_slope_deg);
+  const motor = finiteNumber(survey.tilt_motor_deg);
+  if (slope === null && motor === null) return "Tilted";
+  return `IMU ${formatDeg(slope)} · Motor ${formatDeg(motor)}`;
+}
+
 export function markingPointStatusRevision(
   wpStatus: MarkingPointStatus | null | undefined,
 ): string {
@@ -112,6 +192,8 @@ export function markingPointStatusRevision(
   const along = finiteNumber(survey?.along_track_error_mm);
   const cross = finiteNumber(survey?.cross_track_error_mm);
   const elevation = finiteNumber(survey?.elevation_m);
+  const before = survey?.before_tilt;
+  const after = survey?.after_tilt;
 
   // Only displayed fields belong here (remark is no longer shown).
   return [
@@ -123,6 +205,11 @@ export function markingPointStatusRevision(
     cross === null ? "" : String(cross),
     elevation === null ? "" : String(elevation),
     String(survey?.reason ?? ""),
+    survey?.tilt_used === true ? "1" : "0",
+    String(finiteNumber(survey?.tilt_slope_deg) ?? ""),
+    String(finiteNumber(survey?.tilt_motor_deg) ?? ""),
+    String(finiteNumber(before?.radial_error_mm ?? before?.overall_accuracy_mm) ?? ""),
+    String(finiteNumber(after?.radial_error_mm ?? after?.overall_accuracy_mm) ?? ""),
   ].join("|");
 }
 

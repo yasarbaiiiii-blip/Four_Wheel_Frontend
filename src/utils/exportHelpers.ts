@@ -81,6 +81,9 @@ export interface ExportRow {
   rating: GnssRating | null;
   latitude: number;
   longitude: number;
+  tiltUsed?: boolean;
+  beforeTiltMm?: number | null;
+  tiltMotorDeg?: number | null;
 }
 
 export interface AttentionItem {
@@ -182,6 +185,13 @@ export function buildMissionReportModel(input: {
     const markedAt = stamp
       ? formatPointTime(stamp, started)
       : text(entry?.timestamp);
+    const beforeTiltMm =
+      survey?.before_tilt?.available === true
+        ? roundGnssMm(
+            survey.before_tilt.overall_accuracy_mm ??
+              survey.before_tilt.radial_error_mm,
+          )
+        : null;
     return {
       n: idx + 1,
       row: text(wp.row ?? entry?.rowNo),
@@ -194,6 +204,12 @@ export function buildMissionReportModel(input: {
       rating: gnssRating(mm),
       latitude: wp.lat,
       longitude: wp.lon,
+      tiltUsed: survey?.tilt_used === true,
+      beforeTiltMm,
+      tiltMotorDeg:
+        typeof survey?.tilt_motor_deg === 'number' && Number.isFinite(survey.tilt_motor_deg)
+          ? survey.tilt_motor_deg
+          : null,
     };
   });
 
@@ -374,9 +390,17 @@ function groupsHtml(rows: ExportRow[]): string {
         const rating = r.rating
           ? `<span class="rt" style="color:${r.rating.color}">${esc(r.rating.label)}</span>`
           : `<span class="rt none">${DASH}</span>`;
+        const tiltNote =
+          r.tiltUsed && r.beforeTiltMm != null && r.gnssMm != null
+            ? `<small>Before ${r.beforeTiltMm} mm → After ${r.gnssMm} mm${
+                r.tiltMotorDeg != null
+                  ? ` · Motor ${r.tiltMotorDeg > 0 ? '+' : ''}${r.tiltMotorDeg.toFixed(2)}°`
+                  : ''
+              }</small>`
+            : '';
         return `<div class="pt"><span class="n">${r.n}</span><span class="id"><b>Pile ${esc(
           r.pile,
-        )}</b><small>Point ${r.n}</small></span><span class="when">${esc(
+        )}</b><small>Point ${r.n}</small>${tiltNote}</span><span class="when">${esc(
           r.markedAt,
         )}</span><span><span class="st" style="background:${pill.bg};color:${pill.ink}">${esc(
           r.status,

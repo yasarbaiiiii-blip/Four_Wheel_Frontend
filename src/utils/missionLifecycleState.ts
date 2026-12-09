@@ -42,6 +42,8 @@ export const MISSION_RUNTIME_LIFECYCLE_KEYS = [
   "start_stage",
   "start_failed_stage",
   "retry_enabled",
+  "slope_tilt_enabled",
+  "along_tilt_enabled",
   "remote_state",
   "remote_available",
   "remote_max_speed_mps",

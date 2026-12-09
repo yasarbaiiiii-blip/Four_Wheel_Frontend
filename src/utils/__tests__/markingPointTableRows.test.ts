@@ -1,7 +1,10 @@
 import {
   buildMarkingPointListRevision,
   buildMarkingPointRows,
+  formatPointInspectionParts,
   formatRawGnssAccuracyCells,
+  formatTiltAnglesSummary,
+  formatTiltSnapshotSummary,
   markingPointRowRevision,
   markingPointStatusRevision,
   RAW_GNSS_UNAVAILABLE,
@@ -248,5 +251,54 @@ describe("formatRawGnssAccuracyCells (Along / Cross / Overall = RAW GNSS)", () =
     const a = { status: "completed", remark: "Along 1" };
     const b = { status: "completed", remark: "Along 2" };
     expect(markingPointStatusRevision(a)).toBe(markingPointStatusRevision(b));
+  });
+
+  test("formats tilt snapshots and updates revision when tilt fields change", () => {
+    const base = {
+      status: "completed",
+      survey: {
+        available: true,
+        radial_error_mm: 5.0,
+        tilt_used: true,
+        tilt_slope_deg: -2.5,
+        tilt_motor_deg: 2.6,
+        before_tilt: {
+          available: true,
+          overall_accuracy_mm: 25.0,
+          radial_error_mm: 25.0,
+          along_track_error_mm: 25.0,
+          cross_track_error_mm: 0.0,
+          latitude_deg: 13.072069012,
+          longitude_deg: 80.26196742,
+        },
+        after_tilt: {
+          available: true,
+          overall_accuracy_mm: 5.0,
+          radial_error_mm: 5.0,
+          along_track_error_mm: 4.0,
+          cross_track_error_mm: -3.0,
+        },
+      },
+    };
+    expect(formatTiltAnglesSummary(base.survey)).toBe("IMU -2.50° · Motor +2.60°");
+    expect(formatTiltSnapshotSummary(base.survey.before_tilt)).toBe(
+      "25.0 mm (Along +25.0 mm, Cross 0.0 mm) @ 13.072069, 80.261967",
+    );
+    expect(formatTiltSnapshotSummary(base.survey.after_tilt)).toBe(
+      "5.0 mm (Along +4.0 mm, Cross -3.0 mm)",
+    );
+    expect(formatPointInspectionParts(base.survey.before_tilt)).toEqual({
+      mm: "25.0 mm",
+      axes: "Along +25.0 mm · Cross 0.0 mm",
+      coords: "13.072069, 80.261967",
+    });
+    const updated = {
+      ...base,
+      survey: {
+        ...base.survey,
+        before_tilt: { ...base.survey.before_tilt, radial_error_mm: 28.0 },
+      },
+    };
+    expect(markingPointStatusRevision(base)).not.toBe(markingPointStatusRevision(updated));
   });
 });

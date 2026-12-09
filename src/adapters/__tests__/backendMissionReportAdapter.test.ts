@@ -243,4 +243,58 @@ describe("projectCanonicalReportForExport RAW GNSS survey", () => {
 
     expect(map[1].survey).toBeNull();
   });
+
+  test("carries tilt_used, before_tilt and after_tilt from canonical point", () => {
+    const beforeTilt = {
+      available: true,
+      overall_accuracy_mm: 25.0,
+      radial_error_mm: 25.0,
+      along_track_error_mm: 25.0,
+      cross_track_error_mm: 0.0,
+      latitude_deg: 13.072069012,
+      longitude_deg: 80.26196742,
+      within_tolerance: true,
+    };
+    const afterTilt = {
+      available: true,
+      overall_accuracy_mm: 5.0,
+      radial_error_mm: 5.0,
+      along_track_error_mm: 4.0,
+      cross_track_error_mm: -3.0,
+      latitude_deg: 13.0720691,
+      longitude_deg: 80.2619675,
+      within_tolerance: true,
+    };
+    const map = projectCanonicalReportForExport({
+      points: [
+        {
+          sequence: 1,
+          status: "COMPLETED",
+          updated_at: "2026-10-03T10:00:01Z",
+          tilt_used: true,
+          tilt_slope_deg: -2.5,
+          tilt_motor_deg: 2.6,
+          before_tilt: beforeTilt,
+          after_tilt: afterTilt,
+          accuracy: {
+            ...rppAccuracy,
+            survey: {
+              available: true,
+              radial_error_mm: 5.0,
+              along_track_error_mm: 4.0,
+              cross_track_error_mm: -3.0,
+            },
+          },
+        },
+      ],
+    });
+
+    expect(map[1].survey).toMatchObject({
+      tilt_used: true,
+      tilt_slope_deg: -2.5,
+      tilt_motor_deg: 2.6,
+      before_tilt: beforeTilt,
+      after_tilt: afterTilt,
+    });
+  });
 });

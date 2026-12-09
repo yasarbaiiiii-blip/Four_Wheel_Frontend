@@ -34,6 +34,47 @@ export function surveyFromRadialMm(
   };
 }
 
+function extractTiltMetadata(
+  ...sources: Array<Record<string, unknown> | null>
+): Pick<
+  RawGnssSurveySnapshot,
+  "tilt_used" | "tilt_slope_deg" | "tilt_motor_deg" | "before_tilt" | "after_tilt"
+> {
+  const out: Pick<
+    RawGnssSurveySnapshot,
+    "tilt_used" | "tilt_slope_deg" | "tilt_motor_deg" | "before_tilt" | "after_tilt"
+  > = {};
+
+  for (const src of sources) {
+    if (!src) continue;
+    if (out.tilt_used === undefined && typeof src.tilt_used === "boolean") {
+      out.tilt_used = src.tilt_used;
+    }
+    if (out.tilt_slope_deg === undefined && src.tilt_slope_deg !== undefined) {
+      out.tilt_slope_deg =
+        src.tilt_slope_deg === null ? null : finiteNumber(src.tilt_slope_deg);
+    }
+    if (out.tilt_motor_deg === undefined && src.tilt_motor_deg !== undefined) {
+      out.tilt_motor_deg =
+        src.tilt_motor_deg === null ? null : finiteNumber(src.tilt_motor_deg);
+    }
+    if (out.before_tilt === undefined && src.before_tilt !== undefined) {
+      out.before_tilt =
+        src.before_tilt === null
+          ? null
+          : (asRecord(src.before_tilt) as RawGnssSurveySnapshot["before_tilt"]);
+    }
+    if (out.after_tilt === undefined && src.after_tilt !== undefined) {
+      out.after_tilt =
+        src.after_tilt === null
+          ? null
+          : (asRecord(src.after_tilt) as RawGnssSurveySnapshot["after_tilt"]);
+    }
+  }
+
+  return out;
+}
+
 /**
  * Pull a RAW GNSS survey object out of a point_results / report / event blob.
  */
@@ -51,14 +92,15 @@ export function extractRawGnssSurvey(
     asRecord(asRecord(root.data)?.survey) ??
     asRecord(asRecord(asRecord(root.data)?.accuracy)?.survey);
 
+  const tiltMeta = extractTiltMetadata(nested, root, asRecord(root.accuracy));
+
   const candidate = nested ?? (root.available !== undefined ? root : null);
   if (!candidate) {
     // `overall_accuracy_mm` is an RPP accuracy value, not a RAW GNSS survey
     // measurement.  Never use it as a fallback here: doing so can put a
     // plausible-but-wrong RPP value in the RAW GNSS column.
-    return surveyFromRadialMm(
-      root.radial_error_mm,
-    );
+    const fallback = surveyFromRadialMm(root.radial_error_mm);
+    return fallback ? { ...fallback, ...tiltMeta } : null;
   }
 
   const radial = finiteNumber(
@@ -72,6 +114,7 @@ export function extractRawGnssSurvey(
 
   return {
     ...(candidate as RawGnssSurveySnapshot),
+    ...tiltMeta,
     available,
     radial_error_mm: radial ?? (candidate.radial_error_mm as number | null),
   };

@@ -86,6 +86,8 @@ export interface BackendMissionStatus {
   askPointId: string | null;
   askRadialMm: number | null;
   retryEnabled: boolean;
+  slopeTiltEnabled: boolean;
+  alongTiltEnabled: boolean;
 
   /** Remote teleoperation state & limits reported by backend */
   remoteState: string;
@@ -205,6 +207,8 @@ const EMPTY_MISSION: BackendMissionStatus = {
   askPointId: null,
   askRadialMm: null,
   retryEnabled: true,
+  slopeTiltEnabled: true,
+  alongTiltEnabled: false,
   remoteState: "OFF",
   remoteAvailable: false,
   remoteMaxSpeedMps: null,
@@ -769,6 +773,14 @@ function mergeMissionPayload(
       source.retry_enabled !== undefined
         ? toBoolean(source.retry_enabled)
         : previous.retryEnabled,
+    slopeTiltEnabled:
+      source.slope_tilt_enabled !== undefined
+        ? toBoolean(source.slope_tilt_enabled)
+        : previous.slopeTiltEnabled,
+    alongTiltEnabled:
+      source.along_tilt_enabled !== undefined
+        ? toBoolean(source.along_tilt_enabled)
+        : previous.alongTiltEnabled,
     remoteState:
       source.remote_state !== undefined
         ? (

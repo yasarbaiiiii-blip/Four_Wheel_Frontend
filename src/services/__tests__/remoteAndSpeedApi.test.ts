@@ -1,5 +1,7 @@
 import {
+  setMissionAlongTilt,
   setMissionRetry,
+  setMissionSlopeTilt,
   setMissionSpeeds,
   setRemoteEnabled,
   type MissionRuntimeState,
@@ -64,6 +66,17 @@ describe("remote and mission speed API helpers", () => {
     expect(mockedPost).toHaveBeenCalledWith("/api/mission/retry", { enabled: false });
   });
 
+  it("posts POST /api/mission/slope-tilt and /api/mission/along-tilt with { enabled }", async () => {
+    const mockedPost = apiPost as jest.Mock;
+    mockedPost.mockResolvedValue({ success: true, operation: "slope_tilt", mission: {} });
+
+    await setMissionSlopeTilt(true);
+    expect(mockedPost).toHaveBeenCalledWith("/api/mission/slope-tilt", { enabled: true });
+
+    await setMissionAlongTilt(false);
+    expect(mockedPost).toHaveBeenCalledWith("/api/mission/along-tilt", { enabled: false });
+  });
+
   it("treats remote_* and speed fields as lifecycle changes in isSameMissionRuntimeLifecycle", () => {
     const base: MissionRuntimeState = {
       state: "READY",
@@ -73,6 +86,8 @@ describe("remote and mission speed API helpers", () => {
       cruise_mps: 0.6,
       reverse_speed_mps: 0.2,
       retry_enabled: true,
+      slope_tilt_enabled: true,
+      along_tilt_enabled: false,
     };
 
     expect(isSameMissionRuntimeLifecycle(base, { ...base })).toBe(true);
@@ -87,6 +102,13 @@ describe("remote and mission speed API helpers", () => {
     ).toBe(false);
     expect(
       isSameMissionRuntimeLifecycle(base, { ...base, retry_enabled: false }),
+    ).toBe(false);
+    expect(
+      isSameMissionRuntimeLifecycle(base, {
+        ...base,
+        slope_tilt_enabled: false,
+        along_tilt_enabled: true,
+      }),
     ).toBe(false);
   });
 });

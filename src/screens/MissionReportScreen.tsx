@@ -6,7 +6,11 @@ import React, {
   useRef,
   useCallback,
 } from "react";
-import { shareUnchangedRows } from "../utils/markingPointTableRows";
+import {
+  formatPointInspectionParts,
+  formatTiltAnglesSummary,
+  shareUnchangedRows,
+} from "../utils/markingPointTableRows";
 import {
   countSocketPacket,
   markPointEventReceived,
@@ -1443,17 +1447,19 @@ export default function MissionReportScreen({
       //
       // No frontend geometry is calculated here.
       const runtimeSurveyCandidate =
-        runtimeAccuracy?.survey;
+        runtimePointResult ?? runtimeAccuracy?.survey;
 
       const reportSurveyCandidate =
-        canonicalPoint
-          ?.accuracy
-          ?.survey;
+        canonicalPoint ?? undefined;
+
+      const backendWaypointSnapshot =
+        backendMission?.waypoint_survey_snapshots?.[pointId];
 
       const surveySnapshot: RawGnssSurveySnapshot | null =
         pickBestRawGnssSurvey(
           extractRawGnssSurvey(runtimeSurveyCandidate),
           extractRawGnssSurvey(reportSurveyCandidate),
+          extractRawGnssSurvey(backendWaypointSnapshot),
           extractRawGnssSurvey((runtimeRow as any)?.survey),
           // A missing/unavailable follow-up payload must never erase a real
           // frozen RAW GNSS measurement already displayed for this run.
@@ -1678,6 +1684,7 @@ export default function MissionReportScreen({
     canonicalPointsBySequence,
     currentRunBackendPointResults,
     currentRunSocketPointResults,
+    backendMission?.waypoint_survey_snapshots,
     effectiveStatusMap,
     terminalRppAccuracyFallbackMap,
   ]);
@@ -6984,9 +6991,6 @@ function MissionActivityExperience({
   );
 
   const deckNotice = useMemo(() => {
-    if (isMissionPaused) {
-      return pauseNotice(isMissionPaused, pauseReason, rtkReason, resumeAvailable);
-    }
     if (controls.primary === "start" && !controls.primaryEnabled) {
       const detail =
         typeof startBlockerMessage === "string"
@@ -7009,10 +7013,6 @@ function MissionActivityExperience({
     }
     return null;
   }, [
-    isMissionPaused,
-    pauseReason,
-    rtkReason,
-    resumeAvailable,
     controls.primary,
     controls.primaryEnabled,
     startBlockerMessage,
@@ -7036,17 +7036,24 @@ function MissionActivityExperience({
 
   const isFreshRunStarting = isStarting || isPreparing;
   const selectedWp = selectedPointIndex !== null ? activityWaypoints[selectedPointIndex] : null;
+  const selectedStatus =
+    !isFreshRunStarting && selectedWp?.sn !== undefined
+      ? (realStatusMap[selectedWp.sn] as {
+          position_error_cm?: number;
+          remark?: string;
+          survey?: RawGnssSurveySnapshot | null;
+        } | undefined)
+      : undefined;
   const selectedPointAccMm =
     !isFreshRunStarting && selectedWp?.sn !== undefined
       ? pointAccuracyMm(realStatusMap[selectedWp.sn])
       : null;
   const selectedTier = isFreshRunStarting ? null : commandAccuracyTier(selectedPointAccMm);
-  const selectedPointRemark =
-    selectedWp?.remark ||
-    (!isFreshRunStarting && selectedWp?.sn !== undefined
-      ? (realStatusMap[selectedWp.sn] as any)?.remark
-      : null) ||
-    "No remark recorded";
+  const selectedSurvey = selectedStatus?.survey ?? null;
+  const selectedTiltAngles = formatTiltAnglesSummary(selectedSurvey);
+  const selectedBeforeTilt = formatPointInspectionParts(selectedSurvey?.before_tilt);
+  const selectedAfterTilt = formatPointInspectionParts(selectedSurvey?.after_tilt);
+  const selectedSingleAccuracy = formatPointInspectionParts(selectedSurvey);
 
   // When a run starts, bring the progress deck up so the operator sees it
   // fill in. Only on the idle -> active transition: a deck the operator closed
@@ -7399,14 +7406,21 @@ function MissionActivityExperience({
                 </Text>
               </View>
 
-              {/* 2x2 Snug Grid: Overall Error, Along Error, Cross Track, HRMS, VRMS */}
+              {/* 2x3 Snug Grid: Overall Error, Elevation, Along Error, Cross Track, HRMS, VRMS */}
               <View style={fieldExperienceStyles.compact2x2Grid}>
-                <View style={[fieldExperienceStyles.compactGridCell, { width: "100%" }]}>
+                <View style={fieldExperienceStyles.compactGridCell}>
                   <Text style={fieldExperienceStyles.compactCellLabel}>OVERALL ERROR</Text>
                   <Text style={[fieldExperienceStyles.compactCellVal, { color: "#16B980" }]}>
                     {telemetry.radial != null ? `${telemetry.radial.toFixed(1)} mm` : (selectedPointAccMm != null ? `${selectedPointAccMm} mm` : "—")}
                   </Text>
                   <Text style={fieldExperienceStyles.compactCellSub}>PASS ≤30mm</Text>
+                </View>
+                <View style={fieldExperienceStyles.compactGridCell}>
+                  <Text style={fieldExperienceStyles.compactCellLabel}>ELEVATION</Text>
+                  <Text style={[fieldExperienceStyles.compactCellVal, { color: "#1D4ED8" }]}>
+                    {hasElevation ? `${liveElevation.toFixed(3)} m` : "—"}
+                  </Text>
+                  <Text style={fieldExperienceStyles.compactCellSub}>RTK MSL</Text>
                 </View>
                 <View style={fieldExperienceStyles.compactGridCell}>
                   <Text style={fieldExperienceStyles.compactCellLabel}>ALONG ERROR</Text>
@@ -7515,7 +7529,7 @@ function MissionActivityExperience({
               <MaterialCommunityIcons name="robot-industrial" size={14} color="#1475EE" />
             </View>
             <Text style={fieldExperienceStyles.floatingCalloutTitle}>
-              TARGET WP {currentPoint + 1} - ELEVATION {hasElevation ? `${liveElevation.toFixed(3)} m` : "—"}
+              TARGET WP {currentPoint + 1}
             </Text>
             {distToTargetM != null && (
               <Text style={fieldExperienceStyles.floatingCalloutSub}>
@@ -7542,17 +7556,24 @@ function MissionActivityExperience({
                 }
               }}
             >
-              {/* Optional Selected Point Inspection Overlay */}
+              {/* Compact Selected Point Accuracy Overlay (needed data only) */}
               {selectedWp != null && !isStarting && !isPreparing && (
                 <View style={fieldExperienceStyles.pointInspectionBanner}>
                   <View style={fieldExperienceStyles.pointInspectionHeader}>
                     <View style={fieldExperienceStyles.pointInspectionTitleWrap}>
                       <View style={[fieldExperienceStyles.inspectionDot, { backgroundColor: selectedTier?.color ?? "#1475EE" }]} />
-                      <Text style={fieldExperienceStyles.pointInspectionTitle}>WP {selectedPointIndex! + 1} DATA</Text>
+                      <Text style={fieldExperienceStyles.pointInspectionTitle}>WP {selectedPointIndex! + 1}</Text>
                       {selectedTier != null && (
                         <View style={[fieldExperienceStyles.inspectionTierBadge, { backgroundColor: selectedTier.solidBg, borderColor: selectedTier.solidBg }]}>
                           <Text style={[fieldExperienceStyles.inspectionTierText, { color: "#FFFFFF" }]}>
                             {selectedTier.label.toUpperCase()}
+                          </Text>
+                        </View>
+                      )}
+                      {selectedTiltAngles != null && (
+                        <View style={[fieldExperienceStyles.inspectionTierBadge, { backgroundColor: "#EFF6FF", borderColor: "#93C5FD" }]}>
+                          <Text style={[fieldExperienceStyles.inspectionTierText, { color: "#1D4ED8" }]}>
+                            {selectedTiltAngles}
                           </Text>
                         </View>
                       )}
@@ -7561,40 +7582,49 @@ function MissionActivityExperience({
                       <MaterialCommunityIcons name="close" size={15} color="#64748B" />
                     </TouchableOpacity>
                   </View>
-                  <View style={fieldExperienceStyles.pointInspectionBody}>
-                    <Text style={fieldExperienceStyles.inspectionItem}>
-                      GNSS: <Text style={{ color: selectedTier?.color ?? "#0F172A", fontWeight: "500" }}>{selectedPointAccMm != null ? `${selectedPointAccMm} mm` : "—"}</Text>
-                    </Text>
-                    <Text style={fieldExperienceStyles.inspectionDivider}>·</Text>
-                    <Text style={fieldExperienceStyles.inspectionItem}>
-                      Remark: <Text style={{ fontStyle: "italic", fontWeight: "500" }}>"{selectedPointRemark}"</Text>
-                    </Text>
-                    <Text style={fieldExperienceStyles.inspectionDivider}>·</Text>
-                    <Text style={fieldExperienceStyles.inspectionItem}>
-                      Coords: <Text style={{ fontFamily: "monospace" }}>{selectedWp.lat.toFixed(5)}, {selectedWp.lon.toFixed(5)}</Text>
-                    </Text>
+                  <View style={fieldExperienceStyles.pointInspectionCompactRows}>
+                    {selectedSurvey?.tilt_used && (selectedBeforeTilt || selectedAfterTilt) ? (
+                      <>
+                        {selectedBeforeTilt && (
+                          <View style={fieldExperienceStyles.inspectionCompactRow}>
+                            <Text style={fieldExperienceStyles.inspectionRowTag}>BEFORE TILT</Text>
+                            <Text style={fieldExperienceStyles.inspectionRowMm}>{selectedBeforeTilt.mm}</Text>
+                            {selectedBeforeTilt.axes ? (
+                              <Text style={fieldExperienceStyles.inspectionRowAxes}>{selectedBeforeTilt.axes}</Text>
+                            ) : null}
+                            {selectedBeforeTilt.coords ? (
+                              <Text style={fieldExperienceStyles.inspectionRowCoords}>{selectedBeforeTilt.coords}</Text>
+                            ) : null}
+                          </View>
+                        )}
+                        {selectedAfterTilt && (
+                          <View style={[fieldExperienceStyles.inspectionCompactRow, fieldExperienceStyles.inspectionCompactRowAfter]}>
+                            <Text style={[fieldExperienceStyles.inspectionRowTag, { color: "#065F46" }]}>AFTER TILT</Text>
+                            <Text style={fieldExperienceStyles.inspectionRowMm}>{selectedAfterTilt.mm}</Text>
+                            {selectedAfterTilt.axes ? (
+                              <Text style={fieldExperienceStyles.inspectionRowAxes}>{selectedAfterTilt.axes}</Text>
+                            ) : null}
+                            {selectedAfterTilt.coords ? (
+                              <Text style={fieldExperienceStyles.inspectionRowCoords}>{selectedAfterTilt.coords}</Text>
+                            ) : null}
+                          </View>
+                        )}
+                      </>
+                    ) : (
+                      <View style={[fieldExperienceStyles.inspectionCompactRow, fieldExperienceStyles.inspectionCompactRowAfter]}>
+                        <Text style={[fieldExperienceStyles.inspectionRowTag, { color: "#065F46" }]}>ACCURACY</Text>
+                        <Text style={[fieldExperienceStyles.inspectionRowMm, { color: selectedTier?.color ?? "#0F172A" }]}>
+                          {selectedSingleAccuracy?.mm ?? (selectedPointAccMm != null ? `${selectedPointAccMm} mm` : "—")}
+                        </Text>
+                        {selectedSingleAccuracy?.axes ? (
+                          <Text style={fieldExperienceStyles.inspectionRowAxes}>{selectedSingleAccuracy.axes}</Text>
+                        ) : null}
+                        <Text style={fieldExperienceStyles.inspectionRowCoords}>
+                          {selectedSingleAccuracy?.coords ?? `${selectedWp.lat.toFixed(6)}, ${selectedWp.lon.toFixed(6)}`}
+                        </Text>
+                      </View>
+                    )}
                   </View>
-                </View>
-              )}
-
-              {/* Operator Stop Banner */}
-              {runEnd === "OPERATOR_STOP" && (
-                <View style={fieldExperienceStyles.deckOperatorStopBanner}>
-                  <MaterialCommunityIcons name="alert-octagon" size={18} color="#D97706" />
-                  <View style={{ flex: 1 }}>
-                    <Text style={fieldExperienceStyles.deckOperatorStopTitle}>Operator stop report</Text>
-                    <Text style={fieldExperienceStyles.deckOperatorStopText} numberOfLines={2}>
-                      {statement || "Operator requested stop during the mission. Points marked before stop are recorded."}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    style={fieldExperienceStyles.deckOperatorStopBtn}
-                    onPress={onExportReport}
-                    accessibilityRole="button"
-                    accessibilityLabel="Export report"
-                  >
-                    <Text style={fieldExperienceStyles.deckOperatorStopBtnText}>Report</Text>
-                  </TouchableOpacity>
                 </View>
               )}
 
@@ -9332,19 +9362,46 @@ const fieldExperienceStyles = StyleSheet.create({
     fontSize: 8,
     fontWeight: "500",
   },
-  pointInspectionBody: {
+  pointInspectionCompactRows: {
+    gap: 4,
+  },
+  inspectionCompactRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
+    justifyContent: "space-between",
     gap: 6,
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
-  inspectionItem: {
+  inspectionCompactRowAfter: {
+    backgroundColor: "#ECFDF5",
+    borderColor: "#A7F3D0",
+  },
+  inspectionRowTag: {
     color: "#475569",
-    fontSize: 9,
-    fontWeight: "400",
+    fontSize: 8.5,
+    fontWeight: "800",
+    letterSpacing: 0.3,
   },
-  inspectionDivider: {
-    color: "#94A3B8",
+  inspectionRowMm: {
+    color: "#0F172A",
+    fontSize: 10,
+    fontWeight: "800",
+  },
+  inspectionRowAxes: {
+    color: "#334155",
     fontSize: 9,
+    fontWeight: "600",
+  },
+  inspectionRowCoords: {
+    color: "#475569",
+    fontSize: 8.5,
+    fontFamily: "monospace",
   },
 
   /* Right Column: Base Card (height: 204) + Upward Zero-Gap Drawer (width: 340) */

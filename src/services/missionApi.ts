@@ -95,6 +95,18 @@ export interface MissionUploadMetadata {
     string;
 }
 
+export interface TiltMeasurementSnapshot {
+  available: boolean;
+  overall_accuracy_mm?: number | null;
+  radial_error_mm?: number | null;
+  along_track_error_mm?: number | null;
+  cross_track_error_mm?: number | null;
+  latitude_deg?: number | null;
+  longitude_deg?: number | null;
+  within_tolerance?: boolean | null;
+  [key: string]: unknown;
+}
+
 // DYX RAW GNSS WAYPOINT DISPLAY
 // Backend-computed, DISPLAY-ONLY physical stop measurement.
 // Frontend must never recompute this from latitude/longitude.
@@ -131,6 +143,12 @@ export interface RawGnssSurveySnapshot {
   tolerance_m?: number | null;
   within_tolerance?: boolean | null;
 
+  tilt_used?: boolean;
+  tilt_slope_deg?: number | null;
+  tilt_motor_deg?: number | null;
+  before_tilt?: TiltMeasurementSnapshot | null;
+  after_tilt?: TiltMeasurementSnapshot | null;
+
   [key: string]: unknown;
 }
 
@@ -160,6 +178,8 @@ export interface MissionRuntimeState {
   ask_point_id?: string | null;
   ask_radial_mm?: number | null;
   retry_enabled?: boolean;
+  slope_tilt_enabled?: boolean;
+  along_tilt_enabled?: boolean;
 
   /** Remote teleoperation state & limits reported by rover backend */
   remote_state?: RemoteState | string | null;
@@ -317,6 +337,8 @@ export interface MissionControlResponse {
     | "clear"
     | "restore"
     | "retry"
+    | "slope_tilt"
+    | "along_tilt"
     | "speeds"
     | "remote"
     | string;
@@ -473,6 +495,12 @@ export interface MissionReportPoint {
 
   target:
     Record<string, unknown>;
+
+  tilt_used?: boolean;
+  tilt_slope_deg?: number | null;
+  tilt_motor_deg?: number | null;
+  before_tilt?: TiltMeasurementSnapshot | null;
+  after_tilt?: TiltMeasurementSnapshot | null;
 }
 
 export interface MissionReportSummary {
@@ -915,6 +943,24 @@ export async function setMissionRetry(
   });
 }
 
+/** Toggle Slope Tilt Correction (IMU levels marking pole at each point; MANUAL only). */
+export async function setMissionSlopeTilt(
+  enabled: boolean,
+): Promise<MissionControlResponse> {
+  return apiPost<MissionControlResponse>(PX4_MISSION.SLOPE_TILT, {
+    enabled,
+  });
+}
+
+/** Toggle Along Correction Tilt (tilts pole along driving direction; MANUAL only). */
+export async function setMissionAlongTilt(
+  enabled: boolean,
+): Promise<MissionControlResponse> {
+  return apiPost<MissionControlResponse>(PX4_MISSION.ALONG_TILT, {
+    enabled,
+  });
+}
+
 /** Configure mission cruise and reverse speeds (applied when mission is idle). */
 export async function setMissionSpeeds(
   speeds: MissionSpeedsUpdate,
@@ -1040,6 +1086,8 @@ export default {
   setMissionExecutionMode,
   setMissionMarkingTool,
   setMissionRetry,
+  setMissionSlopeTilt,
+  setMissionAlongTilt,
   saveMissionDefaults,
 
   startMission,

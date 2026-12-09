@@ -135,6 +135,23 @@ export function applyPointResult(
       };
     }
 
+    // Preserve tilt metadata if a follow-up event omits it.
+    const tiltKeys = [
+      "tilt_used",
+      "tilt_slope_deg",
+      "tilt_motor_deg",
+      "before_tilt",
+      "after_tilt",
+    ] as const;
+    for (const key of tiltKeys) {
+      if (!(key in incoming.result) && key in existing.result) {
+        incoming = {
+          ...incoming,
+          result: { ...incoming.result, [key]: existing.result[key] },
+        };
+      }
+    }
+
     // Socket.IO can replay the final point event after reconnecting. Keep the
     // same map object for an exact duplicate so Mission Report does not render
     // again when no row actually changed.

@@ -81,6 +81,8 @@ export const PX4_MISSION = {
   EXECUTION_MODE: "/api/mission/execution-mode",
   MARKING_TOOL: "/api/mission/marking-tool",
   RETRY: "/api/mission/retry",
+  SLOPE_TILT: "/api/mission/slope-tilt",
+  ALONG_TILT: "/api/mission/along-tilt",
   SPEEDS: "/api/mission/speeds",
   DEFAULTS: "/api/mission/defaults",
 

@@ -14,6 +14,8 @@ import {
   buildMarkingPointListRevision,
   buildMarkingPointRows,
   formatRawGnssAccuracyCells,
+  formatTiltAnglesSummary,
+  formatTiltSnapshotSummary,
   markingPointStatusRevision,
   type MarkingPointRow,
   type MarkingPointStatus,
@@ -84,6 +86,10 @@ const WaypointRow = React.memo(
     const isSkipped = wpStatus?.status === "skipped";
     const rawGnss = formatRawGnssAccuracyCells(wpStatus?.survey);
     const rawGnssAvailable = wpStatus?.survey?.available === true;
+    const beforeTiltLine = formatTiltSnapshotSummary(wpStatus?.survey?.before_tilt);
+    const afterTiltLine = formatTiltSnapshotSummary(wpStatus?.survey?.after_tilt);
+    const tiltAnglesLine = formatTiltAnglesSummary(wpStatus?.survey);
+    const hasTiltSubRow = Boolean(wpStatus?.survey?.tilt_used && (beforeTiltLine || afterTiltLine));
     const rawGnssCellStyle = [
       styles.cell,
       styles.colRawGnss,
@@ -95,108 +101,123 @@ const WaypointRow = React.memo(
     return (
       <View
         style={[
-          styles.tableRow,
+          styles.tableRowWrap,
           embedded && styles.tableRowEmbedded,
           index % 2 === 0 && styles.tableRowAlt,
           isCurrentWaypoint && styles.currentWaypointRow,
           isSkipped && styles.skippedRow,
         ]}
       >
-        <Text
-          style={[
-            styles.cell,
-            styles.colSN,
-            styles.cellYellow,
-            isCurrentWaypoint && styles.currentWaypointText,
-            isSkipped && styles.skippedText,
-          ]}
-        >
-          {index + 1}
-        </Text>
-        <Text
-          style={[
-            styles.cell,
-            styles.colBlock,
-            styles.cellYellow,
-            isCurrentWaypoint && styles.currentWaypointText,
-            isSkipped && styles.skippedText,
-          ]}
-        >
-          {wp.block}
-        </Text>
-        <Text
-          style={[
-            styles.cell,
-            styles.colRow,
-            isCurrentWaypoint && styles.currentWaypointText,
-            isSkipped && styles.skippedText,
-          ]}
-        >
-          {wp.row}
-        </Text>
-        <Text
-          style={[
-            styles.cell,
-            styles.colPile,
-            isCurrentWaypoint && styles.currentWaypointText,
-            isSkipped && styles.skippedText,
-          ]}
-        >
-          {wp.pile}
-        </Text>
-        <Text
-          style={[
-            styles.cell,
-            styles.colLat,
-            isCurrentWaypoint && styles.currentWaypointText,
-            isSkipped && styles.skippedText,
-          ]}
-        >
-          {formatCoord(wp.lat, 7)}
-        </Text>
-        <Text
-          style={[
-            styles.cell,
-            styles.colLon,
-            isCurrentWaypoint && styles.currentWaypointText,
-            isSkipped && styles.skippedText,
-          ]}
-        >
-          {formatCoord(wp.lon ?? (wp as { lng?: unknown }).lng, 7)}
-        </Text>
-
-        <View style={[styles.colStatus, isSkipped && styles.skippedStatusCell]}>
+        <View style={styles.tableRow}>
           <Text
             style={[
               styles.cell,
-              { color: statusColor },
+              styles.colSN,
+              styles.cellYellow,
               isCurrentWaypoint && styles.currentWaypointText,
               isSkipped && styles.skippedText,
             ]}
           >
-            {statusDisplay} {isCurrentWaypoint ? "◄" : ""}
+            {index + 1}
           </Text>
-          {isSkipped && (
-            <View style={styles.skippedBadge}>
-              <Text style={styles.skippedBadgeText}>SKIPPED</Text>
-            </View>
-          )}
+          <Text
+            style={[
+              styles.cell,
+              styles.colBlock,
+              styles.cellYellow,
+              isCurrentWaypoint && styles.currentWaypointText,
+              isSkipped && styles.skippedText,
+            ]}
+          >
+            {wp.block}
+          </Text>
+          <Text
+            style={[
+              styles.cell,
+              styles.colRow,
+              isCurrentWaypoint && styles.currentWaypointText,
+              isSkipped && styles.skippedText,
+            ]}
+          >
+            {wp.row}
+          </Text>
+          <Text
+            style={[
+              styles.cell,
+              styles.colPile,
+              isCurrentWaypoint && styles.currentWaypointText,
+              isSkipped && styles.skippedText,
+            ]}
+          >
+            {wp.pile}
+          </Text>
+          <Text
+            style={[
+              styles.cell,
+              styles.colLat,
+              isCurrentWaypoint && styles.currentWaypointText,
+              isSkipped && styles.skippedText,
+            ]}
+          >
+            {formatCoord(wp.lat, 7)}
+          </Text>
+          <Text
+            style={[
+              styles.cell,
+              styles.colLon,
+              isCurrentWaypoint && styles.currentWaypointText,
+              isSkipped && styles.skippedText,
+            ]}
+          >
+            {formatCoord(wp.lon ?? (wp as { lng?: unknown }).lng, 7)}
+          </Text>
+
+          <View style={[styles.colStatus, isSkipped && styles.skippedStatusCell]}>
+            <Text
+              style={[
+                styles.cell,
+                { color: statusColor },
+                isCurrentWaypoint && styles.currentWaypointText,
+                isSkipped && styles.skippedText,
+              ]}
+            >
+              {statusDisplay} {isCurrentWaypoint ? "◄" : ""}
+            </Text>
+            {isSkipped && (
+              <View style={styles.skippedBadge}>
+                <Text style={styles.skippedBadgeText}>SKIPPED</Text>
+              </View>
+            )}
+          </View>
+          <Text
+            style={[
+              styles.cell,
+              styles.colTime,
+              isCurrentWaypoint && styles.currentWaypointText,
+              isSkipped && styles.skippedText,
+            ]}
+          >
+            {formatTimestamp(wpStatus?.timestamp)}
+          </Text>
+          {/* DISPLAY ONLY: CSV target vs frozen RAW GNSS stop (survey truth). */}
+          <Text style={rawGnssCellStyle}>{rawGnss.along}</Text>
+          <Text style={rawGnssCellStyle}>{rawGnss.cross}</Text>
+          <Text style={rawGnssCellStyle}>{rawGnss.overall}</Text>
+          <Text style={rawGnssCellStyle}>{rawGnss.elevation}</Text>
         </View>
-        <Text
-          style={[
-            styles.cell,
-            styles.colTime,
-            isCurrentWaypoint && styles.currentWaypointText,
-            isSkipped && styles.skippedText,
-          ]}
-        >
-          {formatTimestamp(wpStatus?.timestamp)}
-        </Text>
-        {/* DISPLAY ONLY: CSV target vs frozen RAW GNSS stop (survey truth). */}
-        <Text style={rawGnssCellStyle}>{rawGnss.along}</Text>
-        <Text style={rawGnssCellStyle}>{rawGnss.cross}</Text>
-        <Text style={rawGnssCellStyle}>{rawGnss.overall}</Text>
-        <Text style={rawGnssCellStyle}>{rawGnss.elevation}</Text>
+        {hasTiltSubRow && (
+          <View style={styles.tiltSubRow}>
+            {tiltAnglesLine ? (
+              <Text style={styles.tiltBadgeText}>{tiltAnglesLine}</Text>
+            ) : null}
+            {beforeTiltLine ? (
+              <Text style={styles.tiltSubText}>Before tilt: {beforeTiltLine}</Text>
+            ) : null}
+            {afterTiltLine ? (
+              <Text style={styles.tiltSubText}>After tilt: {afterTiltLine}</Text>
+            ) : null}
+          </View>
+        )}
       </View>
     );
   },
@@ -563,14 +584,32 @@ const styles = StyleSheet.create({
   scrollableTableBodyEmbedded: {
     maxHeight: undefined,
   },
+  tableRowWrap: {
+    borderTopWidth: 1,
+    borderTopColor: "rgba(34, 211, 238, 0.3)",
+  },
   tableRow: {
     flexDirection: "row",
     paddingVertical: 6,
     paddingHorizontal: 16,
-    borderTopWidth: 1,
-    borderTopColor: "rgba(34, 211, 238, 0.3)",
     minHeight: ROW_HEIGHT,
     alignItems: "center",
+  },
+  tiltSubRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingBottom: 6,
+  },
+  tiltBadgeText: {
+    color: "#38BDF8",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  tiltSubText: {
+    color: "#94A3B8",
+    fontSize: 11,
   },
   tableRowEmbedded: {
     borderTopColor: "rgba(255, 255, 255, 0.03)",

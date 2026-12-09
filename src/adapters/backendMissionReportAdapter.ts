@@ -399,6 +399,26 @@ export function projectCanonicalReportForExport(
         ? overallMm / 10
         : undefined;
 
+    const baseSurvey = extractRawGnssSurvey(point.accuracy?.survey);
+    const pointTiltExtras =
+      point.tilt_used !== undefined ||
+      point.before_tilt !== undefined ||
+      point.after_tilt !== undefined
+        ? {
+            ...(point.tilt_used !== undefined ? { tilt_used: point.tilt_used } : {}),
+            ...(point.tilt_slope_deg !== undefined ? { tilt_slope_deg: point.tilt_slope_deg } : {}),
+            ...(point.tilt_motor_deg !== undefined ? { tilt_motor_deg: point.tilt_motor_deg } : {}),
+            ...(point.before_tilt !== undefined ? { before_tilt: point.before_tilt } : {}),
+            ...(point.after_tilt !== undefined ? { after_tilt: point.after_tilt } : {}),
+          }
+        : null;
+
+    const survey = baseSurvey
+      ? pointTiltExtras
+        ? { ...pointTiltExtras, ...baseSurvey }
+        : baseSurvey
+      : null;
+
     statusMap[sequence] = {
       reached: status === "completed" || status === "failed",
       marked: status === "completed",
@@ -406,7 +426,7 @@ export function projectCanonicalReportForExport(
       timestamp: point.updated_at ?? point.accuracy?.captured_at ?? undefined,
       remark: buildRemark(point.accuracy),
       position_error_cm: positionErrorCm,
-      survey: extractRawGnssSurvey(point.accuracy?.survey),
+      survey,
     };
   }
 

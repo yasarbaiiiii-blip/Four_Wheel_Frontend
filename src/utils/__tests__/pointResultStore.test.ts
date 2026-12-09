@@ -199,4 +199,35 @@ describe("runtime point_results fallback (REST / full mission_status)", () => {
     const explicitlyUnavailable = { ...status, accuracy: { available: false, overall_accuracy_mm: null } };
     expect(newerPointResult(live, explicitlyUnavailable)).toBe(explicitlyUnavailable);
   });
+
+  test("preserves before_tilt / after_tilt / tilt_used across follow-up point events", () => {
+    const first = parsePointResultEvent({
+      mission_id: "m-1",
+      mission_run_id: "run-1",
+      point_id: "P0001",
+      point_index: 0,
+      event: "ACCURACY_ACHIEVED",
+      tilt_used: true,
+      tilt_slope_deg: -2.5,
+      tilt_motor_deg: 2.6,
+      before_tilt: { available: true, radial_error_mm: 25.0 },
+      after_tilt: { available: true, radial_error_mm: 5.0 },
+      accuracy: { measurement_source: "RPP_TERMINAL_RESULT", available: true, overall_accuracy_mm: 5.0 },
+    })!;
+    const followup = parsePointResultEvent({
+      mission_id: "m-1",
+      mission_run_id: "run-1",
+      point_id: "P0001",
+      point_index: 0,
+      event: "COMPLETED",
+    })!;
+
+    let map = applyPointResult(EMPTY_POINT_RESULTS, first, { missionId: "m-1", runId: "run-1" });
+    map = applyPointResult(map, followup, { missionId: "m-1", runId: "run-1" });
+
+    expect(map.P0001.result.tilt_used).toBe(true);
+    expect(map.P0001.result.tilt_motor_deg).toBe(2.6);
+    expect(map.P0001.result.before_tilt).toEqual({ available: true, radial_error_mm: 25.0 });
+    expect(map.P0001.result.after_tilt).toEqual({ available: true, radial_error_mm: 5.0 });
+  });
 });

@@ -33,6 +33,8 @@ import {
   saveMissionDefaults,
   setMissionMarkingTool as sendMissionMarkingTool,
   setMissionRetry,
+  setMissionSlopeTilt,
+  setMissionAlongTilt,
   setMissionSpeeds,
 } from "../services/missionApi";
 import {
@@ -171,8 +173,14 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
 
   // Mission Point Retry State (rover-owned; resets to ON on rover restart)
   const [retryEnabled, setRetryEnabled] = useState<boolean | null>(null);
+  const [slopeTiltEnabled, setSlopeTiltEnabled] = useState<boolean | null>(null);
+  const [alongTiltEnabled, setAlongTiltEnabled] = useState<boolean | null>(null);
+  const [missionExecutionMode, setMissionExecutionMode] = useState<
+    "AUTO" | "MANUAL" | null
+  >(null);
   const [backendMissionState, setBackendMissionState] = useState<string | null>(null);
   const [isSavingRetry, setIsSavingRetry] = useState(false);
+  const [isSavingTilt, setIsSavingTilt] = useState(false);
 
   // Configurable Mission Speeds (rover-owned; Cruise 0.20-1.00 m/s, Reverse 0.10-0.30 m/s)
   const [cruiseMps, setCruiseMps] = useState<number | null>(null);
@@ -201,6 +209,18 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
       const mission = response.mission;
       if (typeof mission.retry_enabled === "boolean") {
         setRetryEnabled(mission.retry_enabled);
+      }
+      if (typeof mission.slope_tilt_enabled === "boolean") {
+        setSlopeTiltEnabled(mission.slope_tilt_enabled);
+      }
+      if (typeof mission.along_tilt_enabled === "boolean") {
+        setAlongTiltEnabled(mission.along_tilt_enabled);
+      }
+      if (
+        mission.execution_mode === "AUTO" ||
+        mission.execution_mode === "MANUAL"
+      ) {
+        setMissionExecutionMode(mission.execution_mode);
       }
       if (typeof mission.cruise_mps === "number" && Number.isFinite(mission.cruise_mps)) {
         setCruiseMps(Number(mission.cruise_mps.toFixed(2)));
@@ -480,6 +500,18 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
         if (typeof missionPayload?.retry_enabled === "boolean") {
           setRetryEnabled(missionPayload.retry_enabled);
         }
+        if (typeof missionPayload?.slope_tilt_enabled === "boolean") {
+          setSlopeTiltEnabled(missionPayload.slope_tilt_enabled);
+        }
+        if (typeof missionPayload?.along_tilt_enabled === "boolean") {
+          setAlongTiltEnabled(missionPayload.along_tilt_enabled);
+        }
+        if (
+          missionPayload?.execution_mode === "AUTO" ||
+          missionPayload?.execution_mode === "MANUAL"
+        ) {
+          setMissionExecutionMode(missionPayload.execution_mode);
+        }
         if (
           typeof missionPayload?.cruise_mps === "number" &&
           Number.isFinite(missionPayload.cruise_mps)
@@ -645,6 +677,69 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
       void loadMissionMode();
     } finally {
       setIsSavingRetry(false);
+    }
+  };
+
+  const handleTiltToggle = async (
+    which: "slope" | "along",
+    enabled: boolean,
+  ) => {
+    if (isSavingTilt || isRetryMissionLocked || connectionState !== "connected") {
+      return;
+    }
+    const previousSlope = slopeTiltEnabled;
+    const previousAlong = alongTiltEnabled;
+    setIsSavingTilt(true);
+    try {
+      const response =
+        which === "slope"
+          ? await setMissionSlopeTilt(enabled)
+          : await setMissionAlongTilt(enabled);
+      if (!response.success) {
+        throw new Error(response.message || "Could not change pole tilt setting.");
+      }
+      const nextSlope =
+        typeof response.mission?.slope_tilt_enabled === "boolean"
+          ? response.mission.slope_tilt_enabled
+          : which === "slope"
+            ? enabled
+            : false;
+      const nextAlong =
+        typeof response.mission?.along_tilt_enabled === "boolean"
+          ? response.mission.along_tilt_enabled
+          : which === "along"
+            ? enabled
+            : false;
+      setSlopeTiltEnabled(nextSlope);
+      setAlongTiltEnabled(nextAlong);
+      if (typeof response.mission?.state === "string") {
+        setBackendMissionState(response.mission.state.toUpperCase());
+      }
+      if (
+        response.mission?.execution_mode === "AUTO" ||
+        response.mission?.execution_mode === "MANUAL"
+      ) {
+        setMissionExecutionMode(response.mission.execution_mode);
+      }
+      setSuccessMessage(
+        response.message ||
+          (nextSlope
+            ? "Slope Tilt Correction on"
+            : nextAlong
+              ? "Along Correction Tilt on"
+              : "Pole tilt off"),
+      );
+      setTimeout(() => setSuccessMessage(""), 3000);
+    } catch (error) {
+      setSlopeTiltEnabled(previousSlope);
+      setAlongTiltEnabled(previousAlong);
+      Alert.alert(
+        "Tilt Setting Not Changed",
+        error instanceof Error ? error.message : "The rover did not accept the change.",
+      );
+      void loadMissionMode();
+    } finally {
+      setIsSavingTilt(false);
     }
   };
 
@@ -1000,6 +1095,86 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
                           <AppIcon name="categoryMission" size="lg" color="#1475EE" />
                         </View>
                         <View>
+                          <Text style={styles.cardEyebrow}>MARKING POLE</Text>
+                          <Text style={styles.cardTitle}>Pole Tilt Correction</Text>
+                        </View>
+                      </View>
+                      {isSavingTilt && <ActivityIndicator color="#1475EE" />}
+                    </View>
+
+                    <View style={styles.settingRow}>
+                      <View style={[styles.settingInfo, { paddingRight: 12 }]}>
+                        <Text style={styles.settingLabel}>Slope Tilt Correction</Text>
+                        <Text style={styles.settingDescription}>
+                          Pole stays at motor 0 while driving. At each point the IMU levels the pole vertical above the mark.
+                        </Text>
+                      </View>
+                      <Switch
+                        value={slopeTiltEnabled ?? true}
+                        onValueChange={(value) => void handleTiltToggle("slope", value)}
+                        disabled={
+                          isSavingTilt ||
+                          connectionState !== "connected" ||
+                          slopeTiltEnabled === null ||
+                          isRetryMissionLocked
+                        }
+                        trackColor={{ false: "#CBD5E1", true: "#1475EE" }}
+                        thumbColor="#FFFFFF"
+                        accessibilityLabel="Slope Tilt Correction"
+                      />
+                    </View>
+
+                    <View style={styles.divider} />
+
+                    <View style={styles.settingRow}>
+                      <View style={[styles.settingInfo, { paddingRight: 12 }]}>
+                        <Text style={styles.settingLabel}>Along Correction Tilt</Text>
+                        <Text style={styles.settingDescription}>
+                          Pole stays at motor 0 while driving. At each point it tilts along the driving direction to remove along-track error.
+                        </Text>
+                      </View>
+                      <Switch
+                        value={alongTiltEnabled ?? false}
+                        onValueChange={(value) => void handleTiltToggle("along", value)}
+                        disabled={
+                          isSavingTilt ||
+                          connectionState !== "connected" ||
+                          alongTiltEnabled === null ||
+                          isRetryMissionLocked
+                        }
+                        trackColor={{ false: "#CBD5E1", true: "#1475EE" }}
+                        thumbColor="#FFFFFF"
+                        accessibilityLabel="Along Correction Tilt"
+                      />
+                    </View>
+
+                    {isRetryMissionLocked && (
+                      <View style={styles.warningBox}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <AppIcon name="warning" size="xs" color="#B45309" />
+                          <Text style={styles.warningText}>
+                            Stop the mission to change
+                          </Text>
+                        </View>
+                      </View>
+                    )}
+
+                    {missionExecutionMode === "AUTO" && (
+                      <View style={styles.telemetryWell}>
+                        <Text style={styles.telemetryWellLabel}>
+                          Tilt works in MANUAL missions only
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={styles.detailCard}>
+                    <View style={styles.cardHeader}>
+                      <View style={styles.cardHeaderLeft}>
+                        <View style={styles.cardHeaderIconBadge}>
+                          <AppIcon name="categoryMission" size="lg" color="#1475EE" />
+                        </View>
+                        <View>
                           <Text style={styles.cardEyebrow}>MISSION</Text>
                           <Text style={styles.cardTitle}>Mission Speeds</Text>
                         </View>
@@ -1139,6 +1314,86 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
                             Stop the mission to change
                           </Text>
                         </View>
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={styles.detailCard}>
+                    <View style={styles.cardHeader}>
+                      <View style={styles.cardHeaderLeft}>
+                        <View style={styles.cardHeaderIconBadge}>
+                          <AppIcon name="categoryMission" size="lg" color="#1475EE" />
+                        </View>
+                        <View>
+                          <Text style={styles.cardEyebrow}>MARKING POLE</Text>
+                          <Text style={styles.cardTitle}>Pole Tilt Correction</Text>
+                        </View>
+                      </View>
+                      {isSavingTilt && <ActivityIndicator color="#1475EE" />}
+                    </View>
+
+                    <View style={styles.settingRow}>
+                      <View style={[styles.settingInfo, { paddingRight: 12 }]}>
+                        <Text style={styles.settingLabel}>Slope Tilt Correction</Text>
+                        <Text style={styles.settingDescription}>
+                          Pole stays at motor 0 while driving. At each point the IMU levels the pole vertical above the mark.
+                        </Text>
+                      </View>
+                      <Switch
+                        value={slopeTiltEnabled ?? true}
+                        onValueChange={(value) => void handleTiltToggle("slope", value)}
+                        disabled={
+                          isSavingTilt ||
+                          connectionState !== "connected" ||
+                          slopeTiltEnabled === null ||
+                          isRetryMissionLocked
+                        }
+                        trackColor={{ false: "#CBD5E1", true: "#1475EE" }}
+                        thumbColor="#FFFFFF"
+                        accessibilityLabel="Slope Tilt Correction"
+                      />
+                    </View>
+
+                    <View style={styles.divider} />
+
+                    <View style={styles.settingRow}>
+                      <View style={[styles.settingInfo, { paddingRight: 12 }]}>
+                        <Text style={styles.settingLabel}>Along Correction Tilt</Text>
+                        <Text style={styles.settingDescription}>
+                          Pole stays at motor 0 while driving. At each point it tilts along the driving direction to remove along-track error.
+                        </Text>
+                      </View>
+                      <Switch
+                        value={alongTiltEnabled ?? false}
+                        onValueChange={(value) => void handleTiltToggle("along", value)}
+                        disabled={
+                          isSavingTilt ||
+                          connectionState !== "connected" ||
+                          alongTiltEnabled === null ||
+                          isRetryMissionLocked
+                        }
+                        trackColor={{ false: "#CBD5E1", true: "#1475EE" }}
+                        thumbColor="#FFFFFF"
+                        accessibilityLabel="Along Correction Tilt"
+                      />
+                    </View>
+
+                    {isRetryMissionLocked && (
+                      <View style={styles.warningBox}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <AppIcon name="warning" size="xs" color="#B45309" />
+                          <Text style={styles.warningText}>
+                            Stop the mission to change
+                          </Text>
+                        </View>
+                      </View>
+                    )}
+
+                    {missionExecutionMode === "AUTO" && (
+                      <View style={styles.telemetryWell}>
+                        <Text style={styles.telemetryWellLabel}>
+                          Tilt works in MANUAL missions only
+                        </Text>
                       </View>
                     )}
                   </View>
