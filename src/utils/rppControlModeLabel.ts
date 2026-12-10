@@ -40,3 +40,19 @@ export function isMissionIdleState(state: string | null | undefined): boolean {
       : "EMPTY";
   return IDLE_MISSION_STATES.has(normalized);
 }
+
+/**
+ * True when rover mission state allows enabling remote drive control:
+ * either idle, or PAUSED once no failed-point dialog is waiting (PAUSE RC).
+ */
+export function canEnableRemoteInMissionState(
+  state: string | null | undefined,
+  askingFailDecision = false,
+): boolean {
+  if (askingFailDecision) return false;
+  const normalized =
+    typeof state === "string" && state.trim().length > 0
+      ? state.trim().toUpperCase()
+      : "EMPTY";
+  return IDLE_MISSION_STATES.has(normalized) || normalized === "PAUSED";
+}

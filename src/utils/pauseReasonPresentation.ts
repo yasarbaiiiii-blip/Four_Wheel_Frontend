@@ -42,6 +42,11 @@ export function pauseReasonText(
         blockedMessage:
           rtkReason || "RTK stayed FLOAT. Resume manually once RTK is FIXED.",
       };
+    case "POINT_FAILED":
+      return {
+        blockedLabel: "POINT FAILED",
+        blockedMessage: "Choose RETRY, PAUSE RC or SKIP in the failed-point dialog.",
+      };
     case "":
       return {
         blockedLabel: "RESUME BLOCKED",
@@ -70,6 +75,7 @@ const PAUSE_TITLES: Record<string, string> = {
   RTK_FLOAT: "RTK float",
   RTK_FLOAT_TIMEOUT: "RTK float timeout",
   RTK_FLOAT_MANUAL: "RTK float",
+  POINT_FAILED: "Point failed",
 };
 
 /**

@@ -7,6 +7,7 @@ import {
 
 import {
   getMissionStatus,
+  type FailDecisionInfo,
   type MissionExtensionMode,
 } from "../services/missionApi";
 
@@ -80,11 +81,19 @@ export interface BackendMissionStatus {
 
   pauseReason: string | null;
   resumeAvailable: boolean;
+  nextAvailable: boolean;
+  nextLabel: string | null;
+  nextFinishesMission: boolean;
+  autoLaserOnSec: number | null;
 
   /** Operator inquiry for 31-35mm tolerance marking decision */
   askingOperator: boolean;
   askPointId: string | null;
   askRadialMm: number | null;
+  /** Operator recovery decision for a failed marking point */
+  askingFailDecision: boolean;
+  failDecision: FailDecisionInfo | null;
+  failRedoOnResume: boolean;
   retryEnabled: boolean;
   slopeTiltEnabled: boolean;
   alongTiltEnabled: boolean;
@@ -202,10 +211,17 @@ const EMPTY_MISSION: BackendMissionStatus = {
 
   pauseReason: null,
   resumeAvailable: false,
+  nextAvailable: false,
+  nextLabel: null,
+  nextFinishesMission: false,
+  autoLaserOnSec: null,
 
   askingOperator: false,
   askPointId: null,
   askRadialMm: null,
+  askingFailDecision: false,
+  failDecision: null,
+  failRedoOnResume: false,
   retryEnabled: true,
   slopeTiltEnabled: true,
   alongTiltEnabled: false,
@@ -756,6 +772,22 @@ function mergeMissionPayload(
       source.resume_available !== undefined
         ? toBoolean(source.resume_available)
         : previous.resumeAvailable,
+    nextAvailable:
+      source.next_available !== undefined
+        ? toBoolean(source.next_available)
+        : previous.nextAvailable,
+    nextLabel:
+      source.next_label !== undefined
+        ? toStringOrNull(source.next_label)
+        : previous.nextLabel,
+    nextFinishesMission:
+      source.next_finishes_mission !== undefined
+        ? toBoolean(source.next_finishes_mission)
+        : previous.nextFinishesMission,
+    autoLaserOnSec:
+      source.auto_laser_on_s !== undefined
+        ? toFiniteNumberOrNull(source.auto_laser_on_s)
+        : previous.autoLaserOnSec,
 
     askingOperator:
       source.asking_operator !== undefined
@@ -769,6 +801,18 @@ function mergeMissionPayload(
       source.ask_radial_mm !== undefined
         ? toFiniteNumberOrNull(source.ask_radial_mm)
         : previous.askRadialMm,
+    askingFailDecision:
+      source.asking_fail_decision !== undefined
+        ? toBoolean(source.asking_fail_decision)
+        : previous.askingFailDecision,
+    failDecision:
+      source.fail_decision !== undefined
+        ? (asRecord(source.fail_decision) as FailDecisionInfo | null)
+        : previous.failDecision,
+    failRedoOnResume:
+      source.fail_redo_on_resume !== undefined
+        ? toBoolean(source.fail_redo_on_resume)
+        : previous.failRedoOnResume,
     retryEnabled:
       source.retry_enabled !== undefined
         ? toBoolean(source.retry_enabled)

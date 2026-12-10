@@ -556,11 +556,6 @@ const MissionControlCard: React.FC<MissionControlCardProps> = ({
   };
 
   const handleModeToggle = async (newMode: "AUTO" | "MANUAL") => {
-    if (newMode === "AUTO" && markingTool === "LASER") {
-      showLocalToast("error", "Laser needs MANUAL execution. Select MANUAL before starting.");
-      return;
-    }
-
     if (isRunning) {
       showLocalToast(
         "info",
@@ -863,7 +858,7 @@ const MissionControlCard: React.FC<MissionControlCardProps> = ({
                 isRunning && mode !== "AUTO" && styles.modeButtonFaded,
               ]}
               onPress={() => handleModeToggle("AUTO")}
-              disabled={isRunning || isLaserMission}
+              disabled={isRunning}
             >
               <Text
                 style={[

@@ -276,3 +276,35 @@ describe("stopProgressLabel", () => {
     expect(stopProgressLabel("IDLE").button).toBe("Stopping...");
   });
 });
+
+describe("failed point and last-point lifecycle fields", () => {
+  it("propagates next_label, auto_laser_on_s, and fail-decision fields across socket and REST", () => {
+    const slice = buildMissionLifecycleSlice(
+      socketPayload({
+        pause_reason: "POINT_FAILED",
+        resume_available: false,
+        next_available: true,
+        next_label: "STOP",
+        next_finishes_mission: true,
+        auto_laser_on_s: 6,
+        asking_fail_decision: true,
+        fail_redo_on_resume: false,
+        fail_decision: {
+          point_id: "P0002",
+          reason: "GNSS_FAIL",
+          measured: true,
+          radial_error_mm: 46.8,
+          actions: ["retry", "pause_rc", "skip"],
+        },
+      }),
+      2000,
+    );
+    const view = resolveEffectiveMissionLifecycle(slice, PAUSED_BLOCKED, 1000);
+    expect(view.nextLabel).toBe("STOP");
+    expect(view.nextFinishesMission).toBe(true);
+    expect(view.autoLaserOnSec).toBe(6);
+    expect(view.askingFailDecision).toBe(true);
+    expect(view.failRedoOnResume).toBe(false);
+    expect(view.failDecision?.point_id).toBe("P0002");
+  });
+});

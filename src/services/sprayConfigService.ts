@@ -1,5 +1,6 @@
-import { PX4_SPRAY } from "../config/px4Endpoints";
+import { PX4_LASER, PX4_SPRAY } from "../config/px4Endpoints";
 import { apiGet, apiPost } from "./apiClient";
+import { ApiError } from "./apiError";
 
 /** The rover accepts manual/test spray durations in the range (0, 3.0] seconds. */
 export const SPRAY_DURATION_MIN_EXCLUSIVE_SEC = 0;
@@ -53,6 +54,7 @@ export interface SprayConfig {
   release_confirmed?: boolean;
   marking_tool?: "LASER" | "SPRAY" | null;
   laser_on?: boolean;
+  laser_manual_on?: boolean;
   laser_blinking?: boolean;
   laser_on_point_id?: string | null;
   laser_on_pwm_us?: number | null;
@@ -120,11 +122,68 @@ export async function cancelSprayTest(): Promise<SprayBasicResponse> {
   return apiPost<SprayBasicResponse>(PX4_SPRAY.TEST, { on: false });
 }
 
+export interface LaserCommandResponse {
+  success: boolean;
+  operation?: "laser_on" | "laser_off" | string;
+  message?: string;
+  physical_state_confirmed?: boolean;
+  auto_off_s?: number | null;
+  detail?: string;
+  retry_safe?: boolean;
+}
+
+export const LASER_PWM_MIN_US = 1000;
+export const LASER_PWM_MAX_US = 2000;
+
+export function laserPwmError(on_pwm_us: number, off_pwm_us: number): string | null {
+  if (
+    !Number.isInteger(on_pwm_us) ||
+    !Number.isInteger(off_pwm_us) ||
+    on_pwm_us < LASER_PWM_MIN_US ||
+    on_pwm_us > LASER_PWM_MAX_US ||
+    off_pwm_us < LASER_PWM_MIN_US ||
+    off_pwm_us > LASER_PWM_MAX_US ||
+    on_pwm_us === off_pwm_us
+  ) {
+    return "Laser ON and OFF PWM must be different whole numbers between 1000 and 2000 µs.";
+  }
+  return null;
+}
+
 export async function setLaserConfig(on_pwm_us: number, off_pwm_us: number): Promise<SprayConfigResponse> {
-  if (!Number.isInteger(on_pwm_us) || !Number.isInteger(off_pwm_us) || on_pwm_us < 1000 || on_pwm_us > 2000 || off_pwm_us < 1000 || off_pwm_us > 2000 || on_pwm_us === off_pwm_us) {
-    throw new Error("Laser ON and OFF PWM must be different whole numbers between 1000 and 2000 µs.");
+  const err = laserPwmError(on_pwm_us, off_pwm_us);
+  if (err) {
+    throw new Error(err);
   }
   return apiPost<SprayConfigResponse>(PX4_SPRAY.LASER_CONFIG, { on_pwm_us, off_pwm_us });
+}
+
+export async function turnLaserOn(): Promise<LaserCommandResponse> {
+  return apiPost<LaserCommandResponse>(PX4_LASER.ON);
+}
+
+export async function turnLaserOff(): Promise<LaserCommandResponse> {
+  return apiPost<LaserCommandResponse>(PX4_LASER.OFF);
+}
+
+/** Map backend 409/504 laser error codes (`docs/TABLET_LASER.md`) to operator text. */
+export function formatLaserErrorMessage(error: unknown, fallback = "Laser command failed."): string {
+  const raw =
+    error instanceof ApiError
+      ? error.message
+      : error instanceof Error
+        ? error.message
+        : String(error ?? "");
+  const code = raw.trim();
+  const upper = code.toUpperCase();
+  if (upper.startsWith("MISSION_ACTIVE")) return "Stop the mission to use the laser";
+  if (upper === "PX4_NOT_ARMED") return "Arm the rover first";
+  if (upper === "MARKING_NOT_IDLE") return "Marking tool busy";
+  if (upper === "MARKING_DISABLED") return "Marking is disabled";
+  if (upper === "MANUAL_LASER_DISABLED") return "Laser button disabled on the rover";
+  if (upper === "LASER_IN_MISSION") return "Laser is on for a mission point. Use NEXT or STOP to turn it off.";
+  if (upper === "SPRAY_CONTROLLER_UNAVAILABLE") return "Marking controller did not answer. Try again.";
+  return code || fallback;
 }
 
 /** Spray servo PWM range on the rover (PX4 PWM_AUX_MINn / MAXn of the spray output must be 1200 / 2000). */
@@ -171,6 +230,8 @@ export default {
   testSpray,
   cancelSprayTest,
   setLaserConfig,
+  turnLaserOn,
+  turnLaserOff,
   setSprayPwm,
   saveSprayPwm,
   turnSprayOn,

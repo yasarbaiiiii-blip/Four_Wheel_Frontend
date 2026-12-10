@@ -20,6 +20,12 @@ export const MISSION_RUNTIME_LIFECYCLE_KEYS = [
   "accepted_for_start",
   "start_available",
   "execution_mode",
+  "marking_tool",
+  "default_execution_mode",
+  "default_marking_tool",
+  "laser_hold_point_id",
+  "laser_hold_mode",
+  "laser_on",
   "mission_id",
   "mission_run_id",
   "current_point_index",
@@ -30,6 +36,11 @@ export const MISSION_RUNTIME_LIFECYCLE_KEYS = [
   "progress_percent",
   "resume_available",
   "next_available",
+  "next_label",
+  "next_finishes_mission",
+  "auto_laser_on_s",
+  "asking_fail_decision",
+  "fail_redo_on_resume",
   "pause_available",
   "skip_available",
   "pause_reason",
@@ -71,6 +82,19 @@ function sameOnKeys(
   return true;
 }
 
+function sameFailDecision(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const fa = a as Record<string, unknown>;
+  const fb = b as Record<string, unknown>;
+  return (
+    Object.is(fa.point_id, fb.point_id) &&
+    Object.is(fa.reason, fb.reason) &&
+    Object.is(fa.measured, fb.measured) &&
+    Object.is(fa.radial_error_mm, fb.radial_error_mm)
+  );
+}
+
 /**
  * True when two REST mission snapshots agree on every lifecycle field, so
  * the previous React state object can be kept. High-rate telemetry fields
@@ -83,7 +107,10 @@ export function isSameMissionRuntimeLifecycle(
   if (!previous || !next) {
     return previous === next;
   }
-  return sameOnKeys(previous, next, MISSION_RUNTIME_LIFECYCLE_KEYS);
+  return (
+    sameOnKeys(previous, next, MISSION_RUNTIME_LIFECYCLE_KEYS) &&
+    sameFailDecision(previous.fail_decision, next.fail_decision)
+  );
 }
 
 /**
@@ -135,6 +162,13 @@ export interface MissionLifecycleSlice {
   resume_stage?: string | null;
   stop_stage?: string | null;
   resume_available?: boolean;
+  next_available?: boolean;
+  next_label?: string | null;
+  next_finishes_mission?: boolean;
+  auto_laser_on_s?: number | null;
+  asking_fail_decision?: boolean;
+  fail_decision?: LifecycleRecord | null;
+  fail_redo_on_resume?: boolean;
   pause_available?: boolean;
   skip_available?: boolean;
   pause_reason?: string | null;
@@ -158,6 +192,12 @@ export const MISSION_LIFECYCLE_SLICE_KEYS = [
   "resume_stage",
   "stop_stage",
   "resume_available",
+  "next_available",
+  "next_label",
+  "next_finishes_mission",
+  "auto_laser_on_s",
+  "asking_fail_decision",
+  "fail_redo_on_resume",
   "pause_available",
   "skip_available",
   "pause_reason",
@@ -174,10 +214,12 @@ export function isSameMissionLifecycleSlice(
   previous: MissionLifecycleSlice,
   next: MissionLifecycleSlice,
 ): boolean {
-  return sameOnKeys(
-    previous as LifecycleRecord,
-    next as LifecycleRecord,
-    MISSION_LIFECYCLE_SLICE_KEYS,
+  return (
+    sameOnKeys(
+      previous as LifecycleRecord,
+      next as LifecycleRecord,
+      MISSION_LIFECYCLE_SLICE_KEYS,
+    ) && sameFailDecision(previous.fail_decision, next.fail_decision)
   );
 }
 
@@ -209,6 +251,22 @@ export function buildMissionLifecycleSlice(
     resume_stage: optionalString(event.resume_stage),
     stop_stage: optionalString(event.stop_stage),
     resume_available: optionalBoolean(event.resume_available),
+    next_available: optionalBoolean(event.next_available),
+    next_label: optionalString(event.next_label),
+    next_finishes_mission: optionalBoolean(event.next_finishes_mission),
+    auto_laser_on_s:
+      typeof event.auto_laser_on_s === "number" &&
+      Number.isFinite(event.auto_laser_on_s)
+        ? event.auto_laser_on_s
+        : null,
+    asking_fail_decision: optionalBoolean(event.asking_fail_decision),
+    fail_decision:
+      event.fail_decision &&
+      typeof event.fail_decision === "object" &&
+      !Array.isArray(event.fail_decision)
+        ? (event.fail_decision as LifecycleRecord)
+        : null,
+    fail_redo_on_resume: optionalBoolean(event.fail_redo_on_resume),
     pause_available: optionalBoolean(event.pause_available),
     skip_available: optionalBoolean(event.skip_available),
     pause_reason: optionalString(event.pause_reason),
@@ -257,6 +315,13 @@ export interface EffectiveMissionLifecycle {
   source: "socket" | "rest" | "none";
   state: string | null;
   resumeAvailable: boolean;
+  nextAvailable: boolean;
+  nextLabel: string | null;
+  nextFinishesMission: boolean;
+  autoLaserOnSec: number | null;
+  askingFailDecision: boolean;
+  failDecision: LifecycleRecord | null;
+  failRedoOnResume: boolean;
   pauseAvailable: boolean;
   skipAvailable: boolean;
   /** Upper-cased, trimmed; null when absent. */
@@ -304,6 +369,17 @@ export function resolveEffectiveMissionLifecycle(
       source: "socket",
       state: upperOrNull(slice.state),
       resumeAvailable: slice.resume_available === true,
+      nextAvailable: slice.next_available === true,
+      nextLabel: upperOrNull(slice.next_label),
+      nextFinishesMission: slice.next_finishes_mission === true,
+      autoLaserOnSec:
+        typeof slice.auto_laser_on_s === "number" &&
+        Number.isFinite(slice.auto_laser_on_s)
+          ? slice.auto_laser_on_s
+          : null,
+      askingFailDecision: slice.asking_fail_decision === true,
+      failDecision: slice.fail_decision ?? null,
+      failRedoOnResume: slice.fail_redo_on_resume === true,
       pauseAvailable: slice.pause_available === true,
       skipAvailable: slice.skip_available === true,
       pauseReason: upperOrNull(slice.pause_reason),
@@ -321,6 +397,13 @@ export function resolveEffectiveMissionLifecycle(
       source: "none",
       state: null,
       resumeAvailable: false,
+      nextAvailable: false,
+      nextLabel: null,
+      nextFinishesMission: false,
+      autoLaserOnSec: null,
+      askingFailDecision: false,
+      failDecision: null,
+      failRedoOnResume: false,
       pauseAvailable: false,
       skipAvailable: false,
       pauseReason: null,
@@ -336,6 +419,22 @@ export function resolveEffectiveMissionLifecycle(
     source: "rest",
     state: upperOrNull(mission.state),
     resumeAvailable: mission.resume_available === true,
+    nextAvailable: mission.next_available === true,
+    nextLabel: upperOrNull(mission.next_label),
+    nextFinishesMission: mission.next_finishes_mission === true,
+    autoLaserOnSec:
+      typeof mission.auto_laser_on_s === "number" &&
+      Number.isFinite(mission.auto_laser_on_s)
+        ? mission.auto_laser_on_s
+        : null,
+    askingFailDecision: mission.asking_fail_decision === true,
+    failDecision:
+      mission.fail_decision &&
+      typeof mission.fail_decision === "object" &&
+      !Array.isArray(mission.fail_decision)
+        ? (mission.fail_decision as LifecycleRecord)
+        : null,
+    failRedoOnResume: mission.fail_redo_on_resume === true,
     pauseAvailable: mission.pause_available === true,
     skipAvailable: mission.skip_available === true,
     pauseReason: upperOrNull(mission.pause_reason),

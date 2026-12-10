@@ -40,6 +40,10 @@ interface MissionDeckControlsProps {
   remoteEnabled?: boolean;
   remoteBlockedHint?: string | null;
   onToggleRemote?: () => void;
+  markingTool?: "SPRAY" | "LASER";
+  laserOn?: boolean;
+  nextLabel?: string | null;
+  nextFinishesMission?: boolean;
 }
 
 function primaryLabel(
@@ -75,10 +79,26 @@ export function MissionDeckControls({
   remoteEnabled = false,
   remoteBlockedHint = null,
   onToggleRemote,
+  markingTool = "SPRAY",
+  laserOn = false,
+  nextLabel = null,
+  nextFinishesMission = false,
 }: MissionDeckControlsProps): React.ReactElement {
   const isStop = controls.primary === "stop";
   const isResume = controls.secondary === "resume";
   const waiting = controls.phase === "waiting";
+  const isLaser = markingTool === "LASER";
+  const normalizedNextLabel =
+    typeof nextLabel === "string" && nextLabel.trim().length > 0
+      ? nextLabel.trim().toUpperCase()
+      : "NEXT";
+  const nextIsStop = nextFinishesMission || normalizedNextLabel === "STOP";
+  const nextTurnsLaserOff = isLaser && (waiting || laserOn) && !nextIsStop;
+  const resolvedNextText = nextIsStop
+    ? "STOP"
+    : nextTurnsLaserOff
+      ? "NEXT (OFF)"
+      : normalizedNextLabel;
   const isRemoteTransitioning =
     remoteState === "ARMING" || remoteState === "DISARMING";
   const isRemoteOn = remoteState === "ON";
@@ -169,18 +189,28 @@ export function MissionDeckControls({
         <TouchableOpacity
           style={[
             styles.sub,
-            waiting ? styles.subGreen : styles.subBlue,
+            nextIsStop ? styles.subRed : waiting ? styles.subGreen : styles.subBlue,
             !controls.nextEnabled && styles.disabled,
           ]}
           onPress={onNext}
           disabled={!controls.nextEnabled}
           activeOpacity={0.82}
           accessibilityRole="button"
-          accessibilityLabel="Continue to next waypoint"
+          accessibilityLabel={
+            nextIsStop
+              ? "Stop and complete mission"
+              : nextTurnsLaserOff
+                ? "Continue to next waypoint and turn laser off"
+                : "Continue to next waypoint"
+          }
           accessibilityState={{ disabled: !controls.nextEnabled }}
         >
-          <MaterialCommunityIcons name="skip-next" size={20} color="#FFFFFF" />
-          <Text style={styles.subText}>NEXT</Text>
+          <MaterialCommunityIcons
+            name={nextIsStop ? "stop" : "skip-next"}
+            size={20}
+            color="#FFFFFF"
+          />
+          <Text style={styles.subText}>{resolvedNextText}</Text>
         </TouchableOpacity>
       </View>
 
@@ -192,20 +222,24 @@ export function MissionDeckControls({
         >
           {(["auto", "manual"] as const).map((option) => {
             const selected = mode === option;
+            const optionDisabled = !controls.modeEnabled;
             return (
               <TouchableOpacity
                 key={option}
-                style={[styles.modeOption, selected && styles.modeOptionSelected]}
+                style={[
+                  styles.modeOption,
+                  selected && styles.modeOptionSelected,
+                ]}
                 onPress={() => {
-                  if (!selected) onSetMode(option);
+                  if (!selected && !optionDisabled) onSetMode(option);
                 }}
-                disabled={!controls.modeEnabled}
+                disabled={optionDisabled}
                 activeOpacity={0.82}
                 accessibilityRole="radio"
                 accessibilityLabel={option === "auto" ? "Auto mode" : "Manual mode"}
                 accessibilityState={{
                   selected,
-                  disabled: !controls.modeEnabled,
+                  disabled: optionDisabled,
                 }}
               >
                 <MaterialCommunityIcons
@@ -348,6 +382,11 @@ const styles = StyleSheet.create({
     backgroundColor: "#16B980",
     borderColor: "#148263",
     borderBottomColor: "#0D684D",
+  },
+  subRed: {
+    backgroundColor: "#DC2626",
+    borderColor: "#C43C34",
+    borderBottomColor: "#9B2E28",
   },
   subText: {
     color: "#FFFFFF",

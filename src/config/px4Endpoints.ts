@@ -80,6 +80,8 @@ export const PX4_MISSION = {
   // Mission execution mode.
   EXECUTION_MODE: "/api/mission/execution-mode",
   MARKING_TOOL: "/api/mission/marking-tool",
+  LASER_TIME: "/api/mission/laser-time",
+  FAIL_DECISION: "/api/mission/fail-decision",
   RETRY: "/api/mission/retry",
   SLOPE_TILT: "/api/mission/slope-tilt",
   ALONG_TILT: "/api/mission/along-tilt",
@@ -181,6 +183,11 @@ export const PX4_SPRAY = {
 
   PARAMS_BASE:
     "/api/spray/params",
+} as const;
+
+export const PX4_LASER = {
+  ON: "/api/laser/on",
+  OFF: "/api/laser/off",
 } as const;
 
 // ── Forward obstacle sensor (stop and wait) ──────────────────────────────────
@@ -288,6 +295,7 @@ export default {
   PX4_PATH,
   PX4_RTK,
   PX4_SPRAY,
+  PX4_LASER,
   PX4_RPP,
   PX4_ACTIVITY,
   PX4_SOCKET_EVENTS,

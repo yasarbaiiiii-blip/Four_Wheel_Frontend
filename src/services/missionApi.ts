@@ -48,6 +48,22 @@ export type MissionMarkingTool = "LASER" | "SPRAY";
 
 export type RemoteState = "OFF" | "ARMING" | "ON" | "DISARMING";
 
+export type FailDecisionAction = "retry" | "pause_rc" | "skip";
+
+export type FailDecisionReason =
+  | "GNSS_FAIL"
+  | "ARRIVAL_FAILED"
+  | "TILT_FAILED"
+  | string;
+
+export interface FailDecisionInfo {
+  point_id?: string | null;
+  reason?: FailDecisionReason | null;
+  measured?: boolean;
+  radial_error_mm?: number | null;
+  actions?: Array<FailDecisionAction | string>;
+}
+
 export interface MissionUploadOptions {
   file: DocumentPickerAsset;
 
@@ -177,6 +193,11 @@ export interface MissionRuntimeState {
   asking_operator?: boolean;
   ask_point_id?: string | null;
   ask_radial_mm?: number | null;
+  /** Operator decision when a point fails tolerance / arrival / tilt checks. */
+  asking_fail_decision?: boolean;
+  fail_decision?: FailDecisionInfo | null;
+  fail_redo_on_resume?: boolean;
+  auto_laser_on_s?: number | null;
   retry_enabled?: boolean;
   slope_tilt_enabled?: boolean;
   along_tilt_enabled?: boolean;
@@ -212,6 +233,9 @@ export interface MissionRuntimeState {
   resume_available?: boolean;
   pause_available?: boolean;
   skip_available?: boolean;
+  next_available?: boolean;
+  next_label?: "NEXT" | "STOP" | string | null;
+  next_finishes_mission?: boolean;
 
   /**
    * Backend-owned power-cycle recovery state.
@@ -976,6 +1000,30 @@ export async function setMissionSpeeds(
     throw new Error("At least one speed parameter (cruise_mps or reverse_speed_mps) is required.");
   }
   return apiPost<MissionControlResponse>(PX4_MISSION.SPEEDS, payload);
+}
+
+/** Set AUTO + LASER hold time per point in seconds (1-60 s; persisted on rover). */
+export async function setMissionLaserTime(
+  seconds: number,
+): Promise<MissionControlResponse> {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 1 || seconds > 60) {
+    throw new Error("Laser time must be a number from 1 to 60 seconds.");
+  }
+  return apiPost<MissionControlResponse>(PX4_MISSION.LASER_TIME, {
+    seconds: Number(seconds),
+  });
+}
+
+/** Answer a failed-point recovery prompt with retry, pause_rc, or skip. */
+export async function sendFailDecision(
+  action: FailDecisionAction,
+): Promise<MissionControlResponse> {
+  if (action !== "retry" && action !== "pause_rc" && action !== "skip") {
+    throw new Error("Fail decision action must be retry, pause_rc, or skip.");
+  }
+  return apiPost<MissionControlResponse>(PX4_MISSION.FAIL_DECISION, {
+    action,
+  });
 }
 
 /** Arm or disarm rover remote drive control (POST /api/remote). */

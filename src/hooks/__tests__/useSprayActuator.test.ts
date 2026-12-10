@@ -23,6 +23,13 @@ jest.mock("../../services/sprayConfigService", () => ({
   sprayPwmError: jest.fn(() => null),
   testSpray: jest.fn(),
   cancelSprayTest: jest.fn(),
+  setLaserConfig: jest.fn(),
+  laserPwmError: jest.fn(() => null),
+  turnLaserOn: jest.fn(),
+  turnLaserOff: jest.fn(),
+  formatLaserErrorMessage: jest.fn((err: unknown) =>
+    err instanceof Error ? err.message : String(err),
+  ),
   SPRAY_DURATION_MAX_SEC: 3.0,
   SPRAY_PWM_MIN_US: 1200,
   SPRAY_PWM_MAX_US: 2000,
@@ -252,13 +259,9 @@ describe("useSprayActuator hook", () => {
     });
   });
 
-  describe("Option A Laser Selection Behavior", () => {
-    it("dispatches disableSpray() and sets draft power to OFF when committing LASER", async () => {
+  describe("Laser Selection & Manual Laser Control", () => {
+    it("does not call disableSpray() when committing LASER (keeps marking master enabled)", async () => {
       const { result } = renderHook(() => useSprayActuator());
-
-      act(() => {
-        result.current.setDraftServoEnabled(true);
-      });
 
       let res: { success: boolean; message?: string } | undefined;
       await act(async () => {
@@ -266,9 +269,62 @@ describe("useSprayActuator hook", () => {
       });
 
       expect(res?.success).toBe(true);
-      expect(sprayConfigService.disableSpray).toHaveBeenCalled();
-      expect(result.current.draftServoEnabled).toBe(false);
-      expect(result.current.savedServoEnabled).toBe(false);
+      expect(sprayConfigService.disableSpray).not.toHaveBeenCalled();
+      expect(sprayConfigService.enableSpray).toHaveBeenCalled();
+      expect(result.current.savedServoEnabled).toBe(true);
+    });
+
+    it("refreshes config after turnOnLaser and saves validated PWM", async () => {
+      (sprayConfigService.turnLaserOn as jest.Mock).mockResolvedValueOnce({
+        success: true,
+        operation: "laser_on",
+        auto_off_s: 120,
+      });
+      (sprayConfigService.getSprayConfig as jest.Mock).mockResolvedValueOnce({
+        success: true,
+        config: {
+          available: true,
+          press_pwm_us: 2000,
+          release_pwm_us: 1500,
+          laser_on: true,
+          laser_manual_on: true,
+          manual_deadline_remaining_sec: 119,
+          laser_on_pwm_us: 2000,
+          laser_off_pwm_us: 1000,
+        },
+      });
+      (sprayConfigService.setLaserConfig as jest.Mock).mockResolvedValueOnce({
+        success: true,
+        config: {
+          available: true,
+          press_pwm_us: 2000,
+          release_pwm_us: 1500,
+          laser_on_pwm_us: 1900,
+          laser_off_pwm_us: 1050,
+          laser_value_source: "saved",
+        },
+      });
+
+      const { result } = renderHook(() => useSprayActuator());
+
+      await act(async () => {
+        const res = await result.current.turnOnLaser();
+        expect(res.success).toBe(true);
+      });
+
+      expect(sprayConfigService.turnLaserOn).toHaveBeenCalled();
+      expect(result.current.laserOn).toBe(true);
+      expect(result.current.laserManualOn).toBe(true);
+      expect(result.current.manualDeadlineRemainingSec).toBe(119);
+
+      await act(async () => {
+        const res = await result.current.saveLaserPwm(1900, 1050);
+        expect(res.success).toBe(true);
+      });
+
+      expect(sprayConfigService.setLaserConfig).toHaveBeenCalledWith(1900, 1050);
+      expect(result.current.laserOnPwmUs).toBe(1900);
+      expect(result.current.laserOffPwmUs).toBe(1050);
     });
   });
 

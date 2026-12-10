@@ -9,10 +9,13 @@ import { apiPost } from "../apiClient";
 import {
   SPRAY_DURATION_MAX_SEC,
   cancelSprayTest,
+  formatLaserErrorMessage,
   setLaserConfig,
   setSprayDuration,
   sprayDurationError,
   testSpray,
+  turnLaserOff,
+  turnLaserOn,
   turnSprayOff,
   turnSprayOn,
 } from "../sprayConfigService";
@@ -66,5 +69,25 @@ describe("spray control contract", () => {
     await turnSprayOff();
     expect(post).toHaveBeenNthCalledWith(1, "/api/spray/on");
     expect(post).toHaveBeenNthCalledWith(2, "/api/spray/off");
+  });
+
+  it("calls /api/laser/on and /api/laser/off and maps backend 409/504 codes", async () => {
+    await turnLaserOn();
+    await turnLaserOff();
+    expect(post).toHaveBeenNthCalledWith(1, "/api/laser/on");
+    expect(post).toHaveBeenNthCalledWith(2, "/api/laser/off");
+
+    expect(formatLaserErrorMessage(new Error("MISSION_ACTIVE:RUNNING"))).toBe(
+      "Stop the mission to use the laser",
+    );
+    expect(formatLaserErrorMessage(new Error("PX4_NOT_ARMED"))).toBe(
+      "Arm the rover first",
+    );
+    expect(formatLaserErrorMessage(new Error("MARKING_DISABLED"))).toBe(
+      "Marking is disabled",
+    );
+    expect(formatLaserErrorMessage(new Error("LASER_IN_MISSION"))).toBe(
+      "Laser is on for a mission point. Use NEXT or STOP to turn it off.",
+    );
   });
 });

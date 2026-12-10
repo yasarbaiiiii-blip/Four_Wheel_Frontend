@@ -170,7 +170,10 @@ import {
   skipMissionPoint,
   stopMission,
   answerMarking,
+  sendFailDecision,
   getMissionExtension,
+  type FailDecisionAction,
+  type FailDecisionInfo,
   type MissionRuntimeState,
   type RemoteState,
   type CanonicalMissionReport,
@@ -226,6 +229,7 @@ import { MissionEditToolbar } from "../components/missionreport/MissionEditToolb
 import { MissionExportSheet } from "../components/missionreport/MissionExportSheet";
 import { MissionToolsActionTrio } from "../components/missionreport/MissionToolsActionTrio";
 import { MarkingQuestionBanner } from "../components/missionreport/MarkingQuestionBanner";
+import { FailedPointDialog } from "../components/missionreport/FailedPointDialog";
 import MissionReportExport from "../components/missionreport/MissionReportExport";
 
 import {
@@ -1287,6 +1291,26 @@ export default function MissionReportScreen({
   const backendPauseReason = effectiveLifecycle.pauseReason;
 
   const backendRtkReason = effectiveLifecycle.rtkReason;
+
+  const askingFailDecision = effectiveLifecycle.askingFailDecision;
+  const activeFailDecision =
+    (effectiveLifecycle.failDecision as FailDecisionInfo | null) ??
+    backendMission?.fail_decision ??
+    null;
+  const failRedoOnResume = effectiveLifecycle.failRedoOnResume;
+  const backendNextAvailable =
+    effectiveLifecycle.nextAvailable || backendMission?.next_available === true;
+  const backendNextLabel =
+    effectiveLifecycle.nextLabel ?? backendMission?.next_label ?? null;
+  const backendNextFinishesMission =
+    effectiveLifecycle.nextFinishesMission ||
+    backendMission?.next_finishes_mission === true;
+  const backendAutoLaserOnSec =
+    effectiveLifecycle.autoLaserOnSec ??
+    (typeof backendMission?.auto_laser_on_s === "number" &&
+    Number.isFinite(backendMission.auto_laser_on_s)
+      ? backendMission.auto_laser_on_s
+      : null);
 
   /**
    * Current marking-point index selected from
@@ -3549,6 +3573,59 @@ export default function MissionReportScreen({
     }
   };
 
+  const [isSendingFailDecision, setIsSendingFailDecision] = useState(false);
+  const handleFailDecision = useCallback(
+    async (action: FailDecisionAction) => {
+      if (isSendingFailDecision) {
+        return { success: false, message: "Decision request in progress." };
+      }
+      setIsSendingFailDecision(true);
+      try {
+        const response = await sendFailDecision(action);
+        if (response.mission) {
+          setBackendMission(response.mission, { fresh: true });
+        }
+        if (response.success) {
+          const title =
+            action === "retry"
+              ? "Retrying Point"
+              : action === "pause_rc"
+                ? "Remote Unlocked"
+                : "Point Skipped";
+          const detail =
+            response.message ||
+            (action === "pause_rc"
+              ? "Move the rover with the remote, then press RESUME."
+              : action === "retry"
+                ? "Re-approaching failed point."
+                : "Point stayed failed; continuing mission.");
+          showNotificationRef.current("info", title, detail, 5000);
+        } else {
+          showNotificationRef.current(
+            "error",
+            "Action Refused",
+            response.message || "The rover refused that action.",
+            5000,
+          );
+        }
+        void refreshBackendMission();
+        return response;
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Failed to send failed-point decision.";
+        console.error("[MissionReportScreen] Fail decision failed:", error);
+        void refreshBackendMission();
+        showNotificationRef.current("error", "Decision Failed", message, 5000);
+        return { success: false, message };
+      } finally {
+        setIsSendingFailDecision(false);
+      }
+    },
+    [isSendingFailDecision, refreshBackendMission, setBackendMission],
+  );
+
   const [isAnsweringMarking, setIsAnsweringMarking] = useState(false);
   const handleAnswerMarking = useCallback(
     async (mark: boolean) => {
@@ -5452,6 +5529,7 @@ export default function MissionReportScreen({
     remoteState: backendMission?.remote_state,
     remoteAvailable: backendMission?.remote_available === true,
     missionState: effectiveLifecycle.state ?? backendMission?.state ?? "EMPTY",
+    askingFailDecision,
     stopLatched: backendMission?.emergency_stop === true,
     offlinePreview: offlineRemotePreview,
     onMissionUpdate: handleRemoteMissionUpdate,
@@ -5543,11 +5621,20 @@ export default function MissionReportScreen({
           isStarting={isStartingMission || stopAwaitingTerminal}
           pauseAvailable={effectiveLifecycle.pauseAvailable}
           skipAvailable={effectiveLifecycle.skipAvailable}
-          nextAvailable={backendMission?.next_available === true}
+          nextAvailable={backendNextAvailable}
+          nextLabel={backendNextLabel}
+          nextFinishesMission={backendNextFinishesMission}
+          autoLaserOnSec={backendAutoLaserOnSec}
+          askingFailDecision={askingFailDecision}
+          failRedoOnResume={failRedoOnResume}
           canChangeMode={(effectiveLifecycle.state ?? backendMissionState) === "READY" && backendMission?.accepted_for_start === true}
           stopLatched={backendMission?.emergency_stop === true}
           onEmergencyStopRecorded={() => { void refreshBackendMission(); }}
           mode={mode === "MANUAL" ? "manual" : "auto"}
+          markingTool={backendMission?.marking_tool === "LASER" ? "LASER" : "SPRAY"}
+          laserHoldMode={backendMission?.laser_hold_mode ?? null}
+          laserHoldPointId={backendMission?.laser_hold_point_id ?? null}
+          laserOn={backendMission?.laser_on === true}
           onSetMode={(nextMode) =>
             handleSetExecutionMode(nextMode === "manual" ? "MANUAL" : "AUTO")
           }
@@ -5737,6 +5824,19 @@ export default function MissionReportScreen({
         onAnswer={handleAnswerMarking}
         isSubmitting={isAnsweringMarking}
       />
+
+      {/* Failed Point Recovery Dialog (RETRY / PAUSE RC / SKIP) */}
+      <FailedPointDialog
+        visible={askingFailDecision && activeFailDecision !== null}
+        failDecision={activeFailDecision}
+        fallbackPointId={
+          typeof backendMission?.active_point_id === "string"
+            ? backendMission.active_point_id
+            : null
+        }
+        onDecide={handleFailDecision}
+        isSubmitting={isSendingFailDecision}
+      />
     </SafeAreaView>
   );
 }
@@ -5914,10 +6014,19 @@ interface MissionActivityExperienceProps {
   pauseAvailable?: boolean;
   skipAvailable?: boolean;
   nextAvailable?: boolean;
+  nextLabel?: string | null;
+  nextFinishesMission?: boolean;
+  autoLaserOnSec?: number | null;
+  askingFailDecision?: boolean;
+  failRedoOnResume?: boolean;
   canChangeMode?: boolean;
   stopLatched?: boolean;
   onEmergencyStopRecorded?: () => void;
   mode?: "auto" | "manual";
+  markingTool?: "SPRAY" | "LASER";
+  laserHoldMode?: "STEADY" | "BLINK" | null;
+  laserHoldPointId?: string | null;
+  laserOn?: boolean;
   onSetMode?: (mode: "auto" | "manual") => Promise<unknown> | void;
   onSkip?: DeckAction;
   onNext?: DeckAction;
@@ -6140,8 +6249,19 @@ function MissionActivityExperience({
   runEnd, statement,
   onStart, onPause, onResume, onStop,
   canStart, isPreparing, isMissionPaused, missionState, isStarting,
-  pauseAvailable, skipAvailable, nextAvailable, canChangeMode, stopLatched, onEmergencyStopRecorded,
-  mode, onSetMode, onSkip, onNext, waitingForManual,
+  pauseAvailable, skipAvailable, nextAvailable,
+  nextLabel = null,
+  nextFinishesMission = false,
+  autoLaserOnSec = null,
+  askingFailDecision = false,
+  failRedoOnResume = false,
+  canChangeMode, stopLatched, onEmergencyStopRecorded,
+  mode,
+  markingTool = "SPRAY",
+  laserHoldMode = null,
+  laserHoldPointId = null,
+  laserOn = false,
+  onSetMode, onSkip, onNext, waitingForManual,
   onExport, onExportReport, onClearLogs, clearLogsBlockedReason,
   startBlockerMessage,
   pauseReason, rtkReason, resumeAvailable,
@@ -6991,6 +7111,53 @@ function MissionActivityExperience({
   );
 
   const deckNotice = useMemo(() => {
+    const isAuto = mode === "auto";
+    const laserTimeLabel =
+      typeof autoLaserOnSec === "number" && Number.isFinite(autoLaserOnSec)
+        ? `${Number(autoLaserOnSec.toFixed(1))} s`
+        : "8 s";
+    const continueVerb = nextFinishesMission ? "STOP" : "NEXT";
+    if (askingFailDecision) {
+      return {
+        title: "POINT FAILED — ACTION NEEDED",
+        detail: "Choose RETRY, PAUSE RC or SKIP in the failed-point dialog.",
+        blocking: true,
+      };
+    }
+    if (isMissionPaused && failRedoOnResume) {
+      return {
+        title: "REPOSITION THEN RESUME",
+        detail: "Move the rover with the remote, then press RESUME.",
+        blocking: false,
+      };
+    }
+    if (laserHoldMode === "STEADY") {
+      return {
+        title: "LASER ON — SAFE TO MARK",
+        detail: isAuto && !waitingForManual
+          ? `Mark at ${laserHoldPointId || "the dot"} (${laserTimeLabel} auto-off).`
+          : `Mark at ${laserHoldPointId || "the dot"}. Press ${continueVerb} to turn laser off.`,
+        blocking: false,
+      };
+    }
+    if (laserHoldMode === "BLINK") {
+      return {
+        title: "DO NOT MARK",
+        detail: isAuto && !waitingForManual
+          ? `Outside 30 mm${laserHoldPointId ? ` at ${laserHoldPointId}` : ""}. Laser blinking (${laserTimeLabel}).`
+          : `Outside 30 mm${laserHoldPointId ? ` at ${laserHoldPointId}` : ""}. Laser blinking — press ${continueVerb}.`,
+        blocking: true,
+      };
+    }
+    if (markingTool === "LASER" && waitingForManual) {
+      return {
+        title: "LASER OFF",
+        detail: nextFinishesMission
+          ? "Last point finished — press STOP to complete mission."
+          : "Point finished — press NEXT to continue.",
+        blocking: false,
+      };
+    }
     if (controls.primary === "start" && !controls.primaryEnabled) {
       const detail =
         typeof startBlockerMessage === "string"
@@ -7013,6 +7180,16 @@ function MissionActivityExperience({
     }
     return null;
   }, [
+    askingFailDecision,
+    autoLaserOnSec,
+    failRedoOnResume,
+    isMissionPaused,
+    laserHoldMode,
+    laserHoldPointId,
+    markingTool,
+    mode,
+    nextFinishesMission,
+    waitingForManual,
     controls.primary,
     controls.primaryEnabled,
     startBlockerMessage,
@@ -7773,6 +7950,10 @@ function MissionActivityExperience({
                   <MissionDeckControls
                     controls={controls}
                     mode={mode ?? "auto"}
+                    markingTool={markingTool}
+                    laserOn={laserOn}
+                    nextLabel={nextLabel}
+                    nextFinishesMission={nextFinishesMission}
                     isPreparing={isPreparing}
                     pending={isStopping ? "stop" : pendingAction}
                     notice={deckNotice}

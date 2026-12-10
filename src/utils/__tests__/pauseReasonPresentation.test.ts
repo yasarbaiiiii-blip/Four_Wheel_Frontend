@@ -73,4 +73,16 @@ describe("pauseNotice", () => {
   it("falls back to the raw reason for unknown pauses", () => {
     expect(pauseNotice(true, "ODOM_STALE")?.title).toBe("Paused: ODOM_STALE");
   });
+
+  it("formats POINT_FAILED clearly while waiting for operator dialog", () => {
+    expect(pauseReasonText("POINT_FAILED")).toEqual({
+      blockedLabel: "POINT FAILED",
+      blockedMessage: "Choose RETRY, PAUSE RC or SKIP in the failed-point dialog.",
+    });
+    expect(pauseNotice(true, "POINT_FAILED", null, false)).toEqual({
+      title: "Point failed",
+      detail: "Choose RETRY, PAUSE RC or SKIP in the failed-point dialog.",
+      blocking: true,
+    });
+  });
 });

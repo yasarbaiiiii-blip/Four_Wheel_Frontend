@@ -259,4 +259,55 @@ describe("useRemoteDrive", () => {
 
     hook.unmount();
   });
+
+  it("allows remote while PAUSED after PAUSE RC, and blocks while askingFailDecision is true", async () => {
+    const socket = createSocketStub();
+    const onError = jest.fn();
+    const mockedSetRemote = missionApi.setRemoteEnabled as jest.Mock;
+    mockedSetRemote.mockResolvedValue({
+      success: true,
+      operation: "remote",
+      mission: { state: "PAUSED", remote_state: "ARMING" },
+    });
+
+    const hook = mountHook({
+      socket,
+      socketConnected: true,
+      remoteState: "OFF",
+      remoteAvailable: true,
+      missionState: "PAUSED",
+      askingFailDecision: true,
+      stopLatched: false,
+      onError,
+    });
+
+    expect(hook.current.canEnableRemote).toBe(false);
+    expect(hook.current.blockedReason).toBe("Choose PAUSE RC first to use the remote");
+    await act(async () => {
+      const ok = await hook.current.enableRemote();
+      expect(ok).toBe(false);
+    });
+    expect(mockedSetRemote).not.toHaveBeenCalled();
+
+    hook.update({
+      socket,
+      socketConnected: true,
+      remoteState: "OFF",
+      remoteAvailable: true,
+      missionState: "PAUSED",
+      askingFailDecision: false,
+      stopLatched: false,
+      onError,
+    });
+
+    expect(hook.current.canEnableRemote).toBe(true);
+    expect(hook.current.blockedReason).toBeNull();
+    await act(async () => {
+      const ok = await hook.current.enableRemote();
+      expect(ok).toBe(true);
+    });
+    expect(mockedSetRemote).toHaveBeenCalledWith(true);
+
+    hook.unmount();
+  });
 });

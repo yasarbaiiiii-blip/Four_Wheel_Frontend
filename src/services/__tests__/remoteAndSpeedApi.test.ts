@@ -1,5 +1,7 @@
 import {
+  sendFailDecision,
   setMissionAlongTilt,
+  setMissionLaserTime,
   setMissionRetry,
   setMissionSlopeTilt,
   setMissionSpeeds,
@@ -110,5 +112,59 @@ describe("remote and mission speed API helpers", () => {
         along_tilt_enabled: true,
       }),
     ).toBe(false);
+    expect(
+      isSameMissionRuntimeLifecycle(base, {
+        ...base,
+        next_label: "STOP",
+        next_finishes_mission: true,
+      }),
+    ).toBe(false);
+    expect(
+      isSameMissionRuntimeLifecycle(base, {
+        ...base,
+        auto_laser_on_s: 5,
+      }),
+    ).toBe(false);
+    expect(
+      isSameMissionRuntimeLifecycle(base, {
+        ...base,
+        asking_fail_decision: true,
+        fail_decision: { point_id: "P0002", reason: "GNSS_FAIL", measured: true, radial_error_mm: 46.8 },
+      }),
+    ).toBe(false);
+    expect(
+      isSameMissionRuntimeLifecycle(base, {
+        ...base,
+        fail_redo_on_resume: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("posts POST /api/mission/laser-time and validates range 1..60", async () => {
+    const mockedPost = apiPost as jest.Mock;
+    mockedPost.mockResolvedValue({ success: true, operation: "laser_time", mission: {} });
+
+    await setMissionLaserTime(4.5);
+    expect(mockedPost).toHaveBeenCalledWith("/api/mission/laser-time", { seconds: 4.5 });
+
+    await expect(setMissionLaserTime(0.5)).rejects.toThrow(/1 to 60/);
+    await expect(setMissionLaserTime(61)).rejects.toThrow(/1 to 60/);
+    await expect(setMissionLaserTime(Number.NaN)).rejects.toThrow(/1 to 60/);
+  });
+
+  it("posts POST /api/mission/fail-decision with retry, pause_rc, or skip", async () => {
+    const mockedPost = apiPost as jest.Mock;
+    mockedPost.mockResolvedValue({ success: true, operation: "fail_retry", mission: {} });
+
+    await sendFailDecision("retry");
+    expect(mockedPost).toHaveBeenCalledWith("/api/mission/fail-decision", { action: "retry" });
+
+    await sendFailDecision("pause_rc");
+    expect(mockedPost).toHaveBeenCalledWith("/api/mission/fail-decision", { action: "pause_rc" });
+
+    await sendFailDecision("skip");
+    expect(mockedPost).toHaveBeenCalledWith("/api/mission/fail-decision", { action: "skip" });
+
+    await expect(sendFailDecision("invalid" as any)).rejects.toThrow(/retry, pause_rc, or skip/);
   });
 });

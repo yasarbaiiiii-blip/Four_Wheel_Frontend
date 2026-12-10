@@ -6,6 +6,7 @@ import {
   ScrollView,
   TouchableOpacity,
   Switch,
+  TextInput,
   Modal,
   Alert,
   ActivityIndicator,
@@ -32,6 +33,7 @@ import {
   getMissionStatus,
   saveMissionDefaults,
   setMissionMarkingTool as sendMissionMarkingTool,
+  setMissionLaserTime,
   setMissionRetry,
   setMissionSlopeTilt,
   setMissionAlongTilt,
@@ -170,14 +172,18 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
     useState<"LASER" | "SPRAY">("SPRAY");
   const [missionDefaultSummary, setMissionDefaultSummary] = useState("");
   const [isSavingMissionMode, setIsSavingMissionMode] = useState(false);
+  const [isSavingMarkingTool, setIsSavingMarkingTool] = useState(false);
+  const [laserOnPwmText, setLaserOnPwmText] = useState("2000");
+  const [laserOffPwmText, setLaserOffPwmText] = useState("1000");
+  const [autoLaserOnSec, setAutoLaserOnSec] = useState<number>(8);
+  const [laserTimeText, setLaserTimeText] = useState<string>("8");
+  const [isSavingLaserTime, setIsSavingLaserTime] = useState(false);
+  const isEditingLaserTimeRef = React.useRef(false);
 
   // Mission Point Retry State (rover-owned; resets to ON on rover restart)
   const [retryEnabled, setRetryEnabled] = useState<boolean | null>(null);
   const [slopeTiltEnabled, setSlopeTiltEnabled] = useState<boolean | null>(null);
   const [alongTiltEnabled, setAlongTiltEnabled] = useState<boolean | null>(null);
-  const [missionExecutionMode, setMissionExecutionMode] = useState<
-    "AUTO" | "MANUAL" | null
-  >(null);
   const [backendMissionState, setBackendMissionState] = useState<string | null>(null);
   const [isSavingRetry, setIsSavingRetry] = useState(false);
   const [isSavingTilt, setIsSavingTilt] = useState(false);
@@ -202,6 +208,14 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
     }
   }, [visible]);
 
+  useEffect(() => {
+    setLaserOnPwmText(String(sprayActuator.laserOnPwmUs));
+  }, [sprayActuator.laserOnPwmUs]);
+
+  useEffect(() => {
+    setLaserOffPwmText(String(sprayActuator.laserOffPwmUs));
+  }, [sprayActuator.laserOffPwmUs]);
+
   const loadMissionMode = async () => {
     try {
       const response = await getMissionStatus();
@@ -215,12 +229,6 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
       }
       if (typeof mission.along_tilt_enabled === "boolean") {
         setAlongTiltEnabled(mission.along_tilt_enabled);
-      }
-      if (
-        mission.execution_mode === "AUTO" ||
-        mission.execution_mode === "MANUAL"
-      ) {
-        setMissionExecutionMode(mission.execution_mode);
       }
       if (typeof mission.cruise_mps === "number" && Number.isFinite(mission.cruise_mps)) {
         setCruiseMps(Number(mission.cruise_mps.toFixed(2)));
@@ -237,6 +245,16 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
       const tool = mission.marking_tool;
       if (tool === "LASER" || tool === "SPRAY") {
         setMissionMarkingTool(tool);
+      }
+      if (
+        typeof mission.auto_laser_on_s === "number" &&
+        Number.isFinite(mission.auto_laser_on_s)
+      ) {
+        const roundedLaserTime = Number(mission.auto_laser_on_s.toFixed(1));
+        setAutoLaserOnSec(roundedLaserTime);
+        if (!isEditingLaserTimeRef.current) {
+          setLaserTimeText(String(roundedLaserTime));
+        }
       }
       const savedMode = mission.default_execution_mode;
       const savedTool = mission.default_marking_tool;
@@ -277,12 +295,56 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
     console.log("═══════════════════════════════════════");
   };
 
-  const handleSelectTool = (tool: "LASER" | "SPRAY") => {
+  const handleSelectTool = async (tool: "LASER" | "SPRAY") => {
+    if (isSavingMarkingTool || isRetryMissionLocked || connectionState !== "connected") {
+      return;
+    }
     if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) {
       UIManager.setLayoutAnimationEnabledExperimental(true);
     }
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    const previous = missionMarkingTool;
     setMissionMarkingTool(tool);
+    setIsSavingMarkingTool(true);
+    try {
+      const response = await sendMissionMarkingTool(tool);
+      if (!response.success) {
+        throw new Error(response.message || "The rover rejected the marking tool.");
+      }
+      const confirmedTool =
+        response.mission?.marking_tool === "LASER" ||
+        response.mission?.marking_tool === "SPRAY"
+          ? response.mission.marking_tool
+          : tool;
+      setMissionMarkingTool(confirmedTool);
+      if (typeof response.mission?.state === "string") {
+        setBackendMissionState(response.mission.state.toUpperCase());
+      }
+      setSuccessMessage(
+        confirmedTool === "LASER"
+          ? "Marking tool set to LASER"
+          : "Marking tool set to SPRAY",
+      );
+      setTimeout(() => setSuccessMessage(""), 3000);
+    } catch (error) {
+      setMissionMarkingTool(previous);
+      Alert.alert(
+        "Marking Tool Not Changed",
+        error instanceof Error ? error.message : "The rover did not accept the marking tool change.",
+      );
+      void loadMissionMode();
+    } finally {
+      setIsSavingMarkingTool(false);
+    }
+  };
+
+  const handleSaveLaserPwm = async () => {
+    const onUs = Number(laserOnPwmText.trim());
+    const offUs = Number(laserOffPwmText.trim());
+    const res = await sprayActuator.saveLaserPwm(onUs, offUs);
+    if (!res.success && res.message) {
+      Alert.alert("Laser PWM Not Saved", res.message);
+    }
   };
 
   const handleRequestClose = useCallback(() => {
@@ -363,7 +425,7 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
       );
       setSuccessMessage(
         missionMarkingTool === "LASER"
-          ? "Mission mode saved: LASER (Spray controller disabled)"
+          ? "Mission default saved: LASER"
           : "Mission mode default saved on the rover",
       );
       setTimeout(() => setSuccessMessage(""), 3000);
@@ -507,12 +569,6 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
           setAlongTiltEnabled(missionPayload.along_tilt_enabled);
         }
         if (
-          missionPayload?.execution_mode === "AUTO" ||
-          missionPayload?.execution_mode === "MANUAL"
-        ) {
-          setMissionExecutionMode(missionPayload.execution_mode);
-        }
-        if (
           typeof missionPayload?.cruise_mps === "number" &&
           Number.isFinite(missionPayload.cruise_mps)
         ) {
@@ -523,6 +579,22 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
           Number.isFinite(missionPayload.reverse_speed_mps)
         ) {
           setReverseSpeedMps(Number(missionPayload.reverse_speed_mps.toFixed(2)));
+        }
+        if (
+          missionPayload?.marking_tool === "LASER" ||
+          missionPayload?.marking_tool === "SPRAY"
+        ) {
+          setMissionMarkingTool(missionPayload.marking_tool);
+        }
+        if (
+          typeof missionPayload?.auto_laser_on_s === "number" &&
+          Number.isFinite(missionPayload.auto_laser_on_s)
+        ) {
+          const roundedLaserTime = Number(missionPayload.auto_laser_on_s.toFixed(1));
+          setAutoLaserOnSec(roundedLaserTime);
+          if (!isEditingLaserTimeRef.current) {
+            setLaserTimeText(String(roundedLaserTime));
+          }
         }
         if (typeof missionPayload?.state === "string") {
           setBackendMissionState(missionPayload.state.toUpperCase());
@@ -715,12 +787,6 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
       if (typeof response.mission?.state === "string") {
         setBackendMissionState(response.mission.state.toUpperCase());
       }
-      if (
-        response.mission?.execution_mode === "AUTO" ||
-        response.mission?.execution_mode === "MANUAL"
-      ) {
-        setMissionExecutionMode(response.mission.execution_mode);
-      }
       setSuccessMessage(
         response.message ||
           (nextSlope
@@ -741,6 +807,62 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
     } finally {
       setIsSavingTilt(false);
     }
+  };
+
+  const handleSaveLaserTime = async (overrideSeconds?: number) => {
+    if (isSavingLaserTime || connectionState !== "connected") return;
+    const rawValue =
+      overrideSeconds !== undefined
+        ? overrideSeconds
+        : Number(laserTimeText.trim());
+    if (!Number.isFinite(rawValue) || rawValue < 1 || rawValue > 60) {
+      Alert.alert(
+        "Invalid Laser Time",
+        "Laser time must be a number from 1 to 60 seconds.",
+      );
+      return;
+    }
+    const seconds = Number(rawValue.toFixed(1));
+    const previous = autoLaserOnSec;
+    setAutoLaserOnSec(seconds);
+    setLaserTimeText(String(seconds));
+    setIsSavingLaserTime(true);
+    try {
+      const response = await setMissionLaserTime(seconds);
+      if (!response.success) {
+        throw new Error(response.message || "Could not update laser time.");
+      }
+      const confirmed =
+        typeof response.mission?.auto_laser_on_s === "number" &&
+        Number.isFinite(response.mission.auto_laser_on_s)
+          ? Number(response.mission.auto_laser_on_s.toFixed(1))
+          : seconds;
+      setAutoLaserOnSec(confirmed);
+      setLaserTimeText(String(confirmed));
+      setSuccessMessage(`AUTO laser time set to ${confirmed} s`);
+      setTimeout(() => setSuccessMessage(""), 3000);
+    } catch (error) {
+      setAutoLaserOnSec(previous);
+      setLaserTimeText(String(previous));
+      Alert.alert(
+        "Laser Time Not Changed",
+        error instanceof Error
+          ? error.message
+          : "The rover did not accept the laser time.",
+      );
+      void loadMissionMode();
+    } finally {
+      setIsSavingLaserTime(false);
+    }
+  };
+
+  const handleStepLaserTime = (delta: number) => {
+    if (isSavingLaserTime || connectionState !== "connected") return;
+    const baseVal = Number.isFinite(Number(laserTimeText.trim()))
+      ? Number(laserTimeText.trim())
+      : autoLaserOnSec;
+    const next = Math.min(60, Math.max(1, Math.round((baseVal + delta) * 2) / 2));
+    void handleSaveLaserTime(next);
   };
 
   const handleSpeedStep = async (
@@ -1158,14 +1280,6 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
                         </View>
                       </View>
                     )}
-
-                    {missionExecutionMode === "AUTO" && (
-                      <View style={styles.telemetryWell}>
-                        <Text style={styles.telemetryWellLabel}>
-                          Tilt works in MANUAL missions only
-                        </Text>
-                      </View>
-                    )}
                   </View>
 
                   <View style={styles.detailCard}>
@@ -1388,14 +1502,315 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
                         </View>
                       </View>
                     )}
+                  </View>
 
-                    {missionExecutionMode === "AUTO" && (
-                      <View style={styles.telemetryWell}>
-                        <Text style={styles.telemetryWellLabel}>
-                          Tilt works in MANUAL missions only
+                  <View style={styles.detailCard}>
+                    <View style={styles.cardHeader}>
+                      <View style={styles.cardHeaderLeft}>
+                        <View style={styles.cardHeaderIconBadge}>
+                          <AppIcon
+                            name={missionMarkingTool === "LASER" ? "toolLaser" : "toolSpray"}
+                            size="lg"
+                            color="#1475EE"
+                          />
+                        </View>
+                        <View>
+                          <Text style={styles.cardEyebrow}>MARKING ACTUATOR</Text>
+                          <Text style={styles.cardTitle}>Marking Tool</Text>
+                        </View>
+                      </View>
+                      {isSavingMarkingTool && <ActivityIndicator color="#1475EE" />}
+                    </View>
+
+                    <Text style={styles.cardDescription}>
+                      Choose whether the rover marks points with the Spray valve or the AUX2 Laser pointer.
+                    </Text>
+
+                    <View style={styles.segmentedContainer}>
+                      {(["SPRAY", "LASER"] as const).map((toolOption) => {
+                        const active = missionMarkingTool === toolOption;
+                        return (
+                          <TouchableOpacity
+                            key={toolOption}
+                            style={[
+                              styles.segmentedButton,
+                              active && styles.segmentedButtonActive,
+                              (isRetryMissionLocked ||
+                                isSavingMarkingTool ||
+                                connectionState !== "connected") &&
+                                styles.disabledControl,
+                            ]}
+                            disabled={
+                              isRetryMissionLocked ||
+                              isSavingMarkingTool ||
+                              connectionState !== "connected"
+                            }
+                            onPress={() => void handleSelectTool(toolOption)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Select ${toolOption} marking tool`}
+                            accessibilityState={{ selected: active }}
+                          >
+                            <AppIcon
+                              name={toolOption === "LASER" ? "toolLaser" : "toolSpray"}
+                              size="sm"
+                              color={active ? "#FFFFFF" : "#475569"}
+                            />
+                            <Text
+                              style={[
+                                styles.segmentedButtonText,
+                                active && styles.segmentedButtonTextActive,
+                              ]}
+                            >
+                              {toolOption}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+
+                    {missionDefaultSummary ? (
+                      <Text style={styles.speedRangeHint}>{missionDefaultSummary}</Text>
+                    ) : null}
+
+                    {missionMarkingTool === "LASER" && (
+                      <View style={styles.laserInfoCard}>
+                        <View style={styles.laserInfoHeader}>
+                          <AppIcon name="laserInfo" size="sm" color="#B45309" />
+                          <Text style={styles.laserInfoTitle}>Laser Mode Active</Text>
+                        </View>
+                        <Text style={styles.laserInfoText}>
+                          {`Laser works in both AUTO (ON for ${autoLaserOnSec} s, then drives on) and MANUAL (stays ON until STOP/NEXT).`}
                         </Text>
                       </View>
                     )}
+
+                    <View style={[styles.speedRowCard, { marginTop: 10 }]}>
+                      <View style={styles.speedInfo}>
+                        <Text style={styles.settingLabel}>Laser time (s)</Text>
+                        <Text style={styles.speedRangeHint}>
+                          AUTO + LASER hold per point (1 – 60 s, allowed anytime)
+                        </Text>
+                      </View>
+                      <View style={styles.speedStepper}>
+                        <TouchableOpacity
+                          style={[
+                            styles.speedStepButton,
+                            (isSavingLaserTime ||
+                              connectionState !== "connected" ||
+                              autoLaserOnSec <= 1) &&
+                              styles.disabledControl,
+                          ]}
+                          disabled={
+                            isSavingLaserTime ||
+                            connectionState !== "connected" ||
+                            autoLaserOnSec <= 1
+                          }
+                          onPress={() => handleStepLaserTime(-1)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Decrease laser time"
+                        >
+                          <Text style={styles.speedStepButtonText}>-1</Text>
+                        </TouchableOpacity>
+                        <TextInput
+                          style={[styles.laserPwmInput, { width: 64, textAlign: "center" }]}
+                          value={laserTimeText}
+                          onFocus={() => {
+                            isEditingLaserTimeRef.current = true;
+                          }}
+                          onBlur={() => {
+                            isEditingLaserTimeRef.current = false;
+                          }}
+                          onChangeText={setLaserTimeText}
+                          keyboardType="decimal-pad"
+                          maxLength={5}
+                          editable={connectionState === "connected" && !isSavingLaserTime}
+                          accessibilityLabel="AUTO laser time in seconds"
+                        />
+                        <TouchableOpacity
+                          style={[
+                            styles.speedStepButton,
+                            (isSavingLaserTime ||
+                              connectionState !== "connected" ||
+                              autoLaserOnSec >= 60) &&
+                              styles.disabledControl,
+                          ]}
+                          disabled={
+                            isSavingLaserTime ||
+                            connectionState !== "connected" ||
+                            autoLaserOnSec >= 60
+                          }
+                          onPress={() => handleStepLaserTime(1)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Increase laser time"
+                        >
+                          <Text style={styles.speedStepButtonText}>+1</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[
+                            styles.laserPwmSaveBtn,
+                            (connectionState !== "connected" || isSavingLaserTime) &&
+                              styles.disabledControl,
+                          ]}
+                          disabled={connectionState !== "connected" || isSavingLaserTime}
+                          onPress={() => void handleSaveLaserTime()}
+                          accessibilityRole="button"
+                          accessibilityLabel="Save laser time"
+                        >
+                          {isSavingLaserTime ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <Text style={styles.laserPwmSaveText}>Save</Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    {isRetryMissionLocked && (
+                      <View style={styles.warningBox}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <AppIcon name="warning" size="xs" color="#B45309" />
+                          <Text style={styles.warningText}>
+                            Stop the mission to change
+                          </Text>
+                        </View>
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={styles.detailCard}>
+                    <View style={styles.cardHeader}>
+                      <View style={styles.cardHeaderLeft}>
+                        <View style={styles.cardHeaderIconBadge}>
+                          <AppIcon name="toolLaser" size="lg" color="#1475EE" />
+                        </View>
+                        <View>
+                          <Text style={styles.cardEyebrow}>AUX2 · MARKING LASER</Text>
+                          <Text style={styles.cardTitle}>Laser Control & PWM</Text>
+                        </View>
+                      </View>
+                      <View
+                        style={[
+                          styles.statusBadge,
+                          sprayActuator.laserOn
+                            ? styles.statusBadgeOn
+                            : styles.statusBadgeOff,
+                        ]}
+                      >
+                        <Text style={styles.statusBadgeText}>
+                          {sprayActuator.laserBlinking
+                            ? "BLINKING"
+                            : sprayActuator.laserOn
+                              ? "ON"
+                              : "OFF"}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {sprayActuator.laserManualOn && (
+                      <View style={styles.infoWell}>
+                        <Text style={styles.infoWellText}>
+                          {sprayActuator.manualDeadlineRemainingSec !== null
+                            ? `Operator laser ON · Auto-off in ${Math.ceil(sprayActuator.manualDeadlineRemainingSec)} s`
+                            : "Operator laser ON"}
+                        </Text>
+                      </View>
+                    )}
+
+                    <View style={styles.laserButtonRow}>
+                      <TouchableOpacity
+                        style={[
+                          styles.laserActionBtn,
+                          styles.laserOnBtn,
+                          (isRetryMissionLocked ||
+                            sprayActuator.isLaserBusy ||
+                            connectionState !== "connected") &&
+                            styles.disabledControl,
+                        ]}
+                        disabled={
+                          isRetryMissionLocked ||
+                          sprayActuator.isLaserBusy ||
+                          connectionState !== "connected"
+                        }
+                        onPress={() => void sprayActuator.turnOnLaser()}
+                        accessibilityRole="button"
+                        accessibilityLabel="Turn laser on"
+                      >
+                        <Text style={styles.laserActionBtnText}>Laser ON</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.laserActionBtn,
+                          styles.laserOffBtn,
+                          (sprayActuator.isLaserBusy || connectionState !== "connected") &&
+                            styles.disabledControl,
+                        ]}
+                        disabled={
+                          sprayActuator.isLaserBusy || connectionState !== "connected"
+                        }
+                        onPress={() => void sprayActuator.turnOffLaser()}
+                        accessibilityRole="button"
+                        accessibilityLabel="Turn laser off"
+                      >
+                        <Text style={styles.laserOffBtnText}>Laser OFF</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    {sprayActuator.laserError && (
+                      <View style={styles.dangerBox}>
+                        <Text style={styles.dangerText}>{sprayActuator.laserError}</Text>
+                      </View>
+                    )}
+
+                    <View style={styles.divider} />
+
+                    <Text style={styles.subLabel}>Laser PWM (1000–2000 µs)</Text>
+                    <View style={styles.laserPwmRow}>
+                      <View style={styles.laserPwmField}>
+                        <Text style={styles.speedRangeHint}>ON µs</Text>
+                        <TextInput
+                          style={styles.laserPwmInput}
+                          value={laserOnPwmText}
+                          onChangeText={setLaserOnPwmText}
+                          keyboardType="number-pad"
+                          maxLength={4}
+                          editable={connectionState === "connected" && !sprayActuator.isSavingLaserPwm}
+                          accessibilityLabel="Laser ON PWM microseconds"
+                        />
+                      </View>
+                      <View style={styles.laserPwmField}>
+                        <Text style={styles.speedRangeHint}>OFF µs</Text>
+                        <TextInput
+                          style={styles.laserPwmInput}
+                          value={laserOffPwmText}
+                          onChangeText={setLaserOffPwmText}
+                          keyboardType="number-pad"
+                          maxLength={4}
+                          editable={connectionState === "connected" && !sprayActuator.isSavingLaserPwm}
+                          accessibilityLabel="Laser OFF PWM microseconds"
+                        />
+                      </View>
+                      <TouchableOpacity
+                        style={[
+                          styles.laserPwmSaveBtn,
+                          (connectionState !== "connected" || sprayActuator.isSavingLaserPwm) &&
+                            styles.disabledControl,
+                        ]}
+                        disabled={connectionState !== "connected" || sprayActuator.isSavingLaserPwm}
+                        onPress={() => void handleSaveLaserPwm()}
+                        accessibilityRole="button"
+                        accessibilityLabel="Save laser PWM"
+                      >
+                        {sprayActuator.isSavingLaserPwm ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <Text style={styles.laserPwmSaveText}>Save PWM</Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                    <Text style={[styles.speedRangeHint, { marginTop: 6 }]}>
+                      The laser lights at 1200 µs and above
+                    </Text>
                   </View>
 
                   <View style={styles.detailCard}>
@@ -1448,14 +1863,14 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
                       styles.primaryActionButton,
                       (isMissionActive ||
                         isSavingMissionMode ||
-                        !sprayActuator.draftServoEnabled) &&
+                        (missionMarkingTool === "SPRAY" && !sprayActuator.draftServoEnabled)) &&
                         styles.disabledControl,
                     ]}
                     onPress={() => void handleSaveMissionMode()}
                     disabled={
                       isMissionActive ||
                       isSavingMissionMode ||
-                      !sprayActuator.draftServoEnabled
+                      (missionMarkingTool === "SPRAY" && !sprayActuator.draftServoEnabled)
                     }
                   >
                     {isSavingMissionMode ? (
@@ -1465,8 +1880,10 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
                     )}
                     <Text style={styles.primaryActionText}>
                       {isSavingMissionMode
-                        ? "Saving Spray Settings..."
-                        : "Save Spray Settings as Rover Default"}
+                        ? "Saving Defaults..."
+                        : missionMarkingTool === "LASER"
+                          ? "Save Laser Mode as Rover Default"
+                          : "Save Spray Settings as Rover Default"}
                     </Text>
                   </TouchableOpacity>
 
@@ -2524,5 +2941,69 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "800",
     color: "#1475EE",
+  },
+  laserButtonRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 4,
+  },
+  laserActionBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+  },
+  laserOnBtn: {
+    backgroundColor: "#16B980",
+    borderColor: "#148263",
+  },
+  laserOffBtn: {
+    backgroundColor: "#F1F5F9",
+    borderColor: "#CBD5E1",
+  },
+  laserActionBtnText: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#FFFFFF",
+  },
+  laserOffBtnText: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#1E293B",
+  },
+  laserPwmRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: 10,
+  },
+  laserPwmField: {
+    flex: 1,
+    gap: 4,
+  },
+  laserPwmInput: {
+    height: 40,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    backgroundColor: "#F8FAFC",
+    paddingHorizontal: 10,
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#10244B",
+  },
+  laserPwmSaveBtn: {
+    height: 40,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    backgroundColor: "#1475EE",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  laserPwmSaveText: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#FFFFFF",
   },
 });

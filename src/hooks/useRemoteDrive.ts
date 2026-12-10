@@ -22,7 +22,7 @@ import {
   type MissionRuntimeState,
   type RemoteState,
 } from "../services/missionApi";
-import { isMissionIdleState } from "../utils/rppControlModeLabel";
+import { canEnableRemoteInMissionState } from "../utils/rppControlModeLabel";
 
 export const REMOTE_DRIVE_INTERVAL_MS = 80; // 12.5 Hz (within required 50-100 ms)
 const STICK_DEADBAND = 0.04;
@@ -45,6 +45,7 @@ export interface UseRemoteDriveOptions {
   remoteState: string | null | undefined;
   remoteAvailable: boolean;
   missionState: string | null | undefined;
+  askingFailDecision?: boolean;
   stopLatched: boolean;
   offlinePreview?: boolean;
   onMissionUpdate?: (mission: MissionRuntimeState) => void;
@@ -115,6 +116,7 @@ export function useRemoteDrive({
   remoteState,
   remoteAvailable,
   missionState,
+  askingFailDecision = false,
   stopLatched,
   offlinePreview = false,
   onMissionUpdate,
@@ -147,21 +149,26 @@ export function useRemoteDrive({
   const isTransitioning =
     effectiveRemoteState === "ARMING" || effectiveRemoteState === "DISARMING";
   const isRemoteVisible = offlinePreview || remoteAvailable;
-  const isIdleMission = isMissionIdleState(missionState);
+  const isStateAllowed = canEnableRemoteInMissionState(
+    missionState,
+    askingFailDecision,
+  );
 
   const canEnableRemote =
     offlinePreview ||
-    (remoteAvailable && isIdleMission && !stopLatched && socketConnected);
+    (remoteAvailable && isStateAllowed && !stopLatched && socketConnected);
 
   const blockedReason = useMemo(() => {
     if (offlinePreview) return null;
     if (!remoteAvailable) return "Remote drive is unavailable on this rover";
     if (stopLatched) return "Release E-STOP to use the remote";
-    if (!isIdleMission) return "Stop the mission to use the remote";
+    if (askingFailDecision) return "Choose PAUSE RC first to use the remote";
+    if (!isStateAllowed) return "Stop the mission to use the remote";
     if (!socketConnected) return "Connect to rover telemetry to use the remote";
     return null;
   }, [
-    isIdleMission,
+    askingFailDecision,
+    isStateAllowed,
     offlinePreview,
     remoteAvailable,
     socketConnected,

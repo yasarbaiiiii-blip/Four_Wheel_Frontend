@@ -307,4 +307,34 @@ describe("MissionDeckControls", () => {
     expect(locked.button("Remote drive").props.disabled).toBe(true);
     expect(locked.allText()).toContain("Stop the mission to use the remote");
   });
+
+  it("allows AUTO mode and labels NEXT (OFF) when markingTool is LASER", () => {
+    const idleLaser = view(
+      { canChangeMode: true, mode: "manual" },
+      { mode: "manual", markingTool: "LASER" },
+    );
+    expect(idleLaser.button("Auto mode").props.disabled).toBe(false);
+    expect(idleLaser.button("Manual mode").props.disabled).toBe(false);
+
+    const waitingLaser = view(
+      { isMissionActive: true, waitingForManual: true, nextAvailable: true, mode: "manual" },
+      { mode: "manual", markingTool: "LASER", laserOn: true },
+    );
+    expect(waitingLaser.allText()).toContain("NEXT (OFF)");
+
+    const autoWaitingLaser = view(
+      { isMissionActive: true, waitingForManual: true, nextAvailable: true, mode: "auto" },
+      { mode: "auto", markingTool: "LASER", laserOn: true },
+    );
+    expect(autoWaitingLaser.button("Continue to next waypoint and turn laser off").props.disabled).toBe(false);
+
+    const lastPointStop = view(
+      { isMissionActive: true, waitingForManual: true, nextAvailable: true, mode: "manual" },
+      { mode: "manual", markingTool: "LASER", laserOn: true, nextLabel: "STOP", nextFinishesMission: true },
+    );
+    expect(lastPointStop.allText()).toContain("STOP");
+    expect(lastPointStop.allText()).not.toContain("NEXT (OFF)");
+    act(() => lastPointStop.button("Stop and complete mission").props.onPress());
+    expect(lastPointStop.onNext).toHaveBeenCalledTimes(1);
+  });
 });

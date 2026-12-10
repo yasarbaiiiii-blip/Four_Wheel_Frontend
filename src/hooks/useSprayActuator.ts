@@ -4,11 +4,16 @@ import {
   cancelSprayTest,
   disableSpray,
   enableSpray,
+  formatLaserErrorMessage,
   getSprayConfig,
+  laserPwmError,
+  setLaserConfig,
   setSprayDuration,
   setSprayPwm,
   sprayPwmError,
   testSpray,
+  turnLaserOff,
+  turnLaserOn,
   SPRAY_DURATION_MAX_SEC,
   SPRAY_PWM_MAX_US,
   SPRAY_PWM_MIN_US,
@@ -61,6 +66,18 @@ export function useSprayActuator(options: UseSprayActuatorOptions = {}) {
   const [draftReleasePwmUs, setDraftReleasePwmUsState] = useState(1500);
   const [sprayValueSource, setSprayValueSource] = useState<string | null>(null);
   const [controllerState, setControllerState] = useState<string | null>(null);
+
+  // Laser state (backend-confirmed via GET /api/spray/status)
+  const [laserOn, setLaserOn] = useState(false);
+  const [laserManualOn, setLaserManualOn] = useState(false);
+  const [laserBlinking, setLaserBlinking] = useState(false);
+  const [manualDeadlineRemainingSec, setManualDeadlineRemainingSec] = useState<number | null>(null);
+  const [laserOnPwmUs, setLaserOnPwmUs] = useState(2000);
+  const [laserOffPwmUs, setLaserOffPwmUs] = useState(1000);
+  const [laserValueSource, setLaserValueSource] = useState<string | null>(null);
+  const [isLaserBusy, setIsLaserBusy] = useState(false);
+  const [isSavingLaserPwm, setIsSavingLaserPwm] = useState(false);
+  const [laserError, setLaserError] = useState<string | null>(null);
 
   // Loading states
   const [isLoadingConfig, setIsLoadingConfig] = useState(false);
@@ -130,6 +147,24 @@ export function useSprayActuator(options: UseSprayActuatorOptions = {}) {
         setControllerState(config.controller_state);
       }
 
+      setLaserOn(config.laser_on === true);
+      setLaserManualOn(config.laser_manual_on === true);
+      setLaserBlinking(config.laser_blinking === true);
+      setManualDeadlineRemainingSec(
+        typeof config.manual_deadline_remaining_sec === "number" &&
+          Number.isFinite(config.manual_deadline_remaining_sec) &&
+          config.manual_deadline_remaining_sec >= 0
+          ? config.manual_deadline_remaining_sec
+          : null,
+      );
+      if (typeof config.laser_on_pwm_us === "number" && Number.isFinite(config.laser_on_pwm_us)) {
+        setLaserOnPwmUs(Math.round(config.laser_on_pwm_us));
+      }
+      if (typeof config.laser_off_pwm_us === "number" && Number.isFinite(config.laser_off_pwm_us)) {
+        setLaserOffPwmUs(Math.round(config.laser_off_pwm_us));
+      }
+      setLaserValueSource(config.laser_value_source ?? null);
+
       if (
         typeof config.spray_duration_sec === "number" &&
         Number.isFinite(config.spray_duration_sec) &&
@@ -162,6 +197,16 @@ export function useSprayActuator(options: UseSprayActuatorOptions = {}) {
       void refreshConfig();
     }
   }, [connectionState, refreshConfig]);
+
+  // Poll status at 1 Hz while operator manual laser is active so countdown and
+  // auto-off stay truthful to the rover (status drives the lamp, never the reply).
+  useEffect(() => {
+    if (connectionState !== "connected" || !laserManualOn) return;
+    const interval = setInterval(() => {
+      void refreshConfig();
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [connectionState, laserManualOn, refreshConfig]);
 
   // 2. Stepper math & clamping
   const adjustDuration = useCallback((deltaMs: number) => {
@@ -310,16 +355,23 @@ export function useSprayActuator(options: UseSprayActuatorOptions = {}) {
     }
   }, [applyDraftPwm, canTestSpray, disabledTestReason, draftDurationMs, draftPressPwmUs, draftReleasePwmUs, emergencyRelease, pressPwmUs, releasePwmUs]);
 
-  // 6. Commit changes to rover (Option B Save Model + Option A Laser Policy)
+  // 6. Commit changes to rover (Option B Save Model; LASER keeps marking enabled)
   const commitSpraySettings = useCallback(
     async (tool: "SPRAY" | "LASER"): Promise<{ success: boolean; message?: string }> => {
       try {
         if (tool === "LASER") {
-          // Option A: Automatically ensure spray controller is OFF when saving LASER
-          await disableSpray();
-          setSavedServoEnabled(false);
-          setDraftServoEnabled(false);
-          return { success: true, message: "Laser mode saved (Spray disabled)" };
+          // On feat/tilt-compensation, /api/spray/disable disables the marking
+          // master switch for BOTH spray and laser (MARKING_DISABLED). Keep it
+          // enabled so laser marking and /api/laser/on stay permitted.
+          if (!savedServoEnabled) {
+            const enableRes = await enableSpray();
+            if (!enableRes.success) {
+              throw new Error(enableRes.message || "Failed to enable marking controller");
+            }
+            setSavedServoEnabled(true);
+            setDraftServoEnabled(true);
+          }
+          return { success: true, message: "Laser mode ready" };
         }
 
         // Tool is SPRAY: Commit master switch & duration atomically
@@ -381,6 +433,89 @@ export function useSprayActuator(options: UseSprayActuatorOptions = {}) {
     }
   }, [pressPwmUs, releasePwmUs, savedDurationMs, savedPressPwmUs, savedReleasePwmUs, savedServoEnabled]);
 
+  const turnOnLaser = useCallback(async (): Promise<{ success: boolean; message?: string }> => {
+    setIsLaserBusy(true);
+    setLaserError(null);
+    try {
+      const res = await turnLaserOn();
+      if (!res.success) {
+        throw new Error(res.detail || res.message || "Laser ON refused");
+      }
+      if (typeof res.auto_off_s === "number" && Number.isFinite(res.auto_off_s)) {
+        setManualDeadlineRemainingSec(res.auto_off_s);
+      }
+      await refreshConfig();
+      onSuccessMessage?.(res.message || "Laser ON requested");
+      return { success: true, message: res.message };
+    } catch (err) {
+      const msg = formatLaserErrorMessage(err, "Failed to turn laser ON.");
+      setLaserError(msg);
+      return { success: false, message: msg };
+    } finally {
+      setIsLaserBusy(false);
+    }
+  }, [onSuccessMessage, refreshConfig]);
+
+  const turnOffLaser = useCallback(async (): Promise<{ success: boolean; message?: string }> => {
+    setIsLaserBusy(true);
+    setLaserError(null);
+    try {
+      const res = await turnLaserOff();
+      if (!res.success) {
+        throw new Error(res.detail || res.message || "Laser OFF refused");
+      }
+      await refreshConfig();
+      onSuccessMessage?.(res.message || "Laser OFF requested");
+      return { success: true, message: res.message };
+    } catch (err) {
+      const msg = formatLaserErrorMessage(err, "Failed to turn laser OFF.");
+      setLaserError(msg);
+      return { success: false, message: msg };
+    } finally {
+      setIsLaserBusy(false);
+    }
+  }, [onSuccessMessage, refreshConfig]);
+
+  const saveLaserPwm = useCallback(
+    async (onUs: number, offUs: number): Promise<{ success: boolean; message?: string }> => {
+      const validation = laserPwmError(onUs, offUs);
+      if (validation) {
+        setLaserError(validation);
+        return { success: false, message: validation };
+      }
+      setIsSavingLaserPwm(true);
+      setLaserError(null);
+      try {
+        const res = await setLaserConfig(onUs, offUs);
+        if (!res.success) {
+          throw new Error(res.message || "Failed to save laser PWM.");
+        }
+        if (typeof res.config?.laser_on_pwm_us === "number") {
+          setLaserOnPwmUs(Math.round(res.config.laser_on_pwm_us));
+        } else {
+          setLaserOnPwmUs(onUs);
+        }
+        if (typeof res.config?.laser_off_pwm_us === "number") {
+          setLaserOffPwmUs(Math.round(res.config.laser_off_pwm_us));
+        } else {
+          setLaserOffPwmUs(offUs);
+        }
+        if (res.config?.laser_value_source !== undefined) {
+          setLaserValueSource(res.config.laser_value_source ?? null);
+        }
+        onSuccessMessage?.(res.message || "Laser PWM saved");
+        return { success: true, message: res.message };
+      } catch (err) {
+        const msg = formatLaserErrorMessage(err, "Failed to save laser PWM.");
+        setLaserError(msg);
+        return { success: false, message: msg };
+      } finally {
+        setIsSavingLaserPwm(false);
+      }
+    },
+    [onSuccessMessage],
+  );
+
   return {
     // Draft & saved values
     draftServoEnabled,
@@ -423,5 +558,20 @@ export function useSprayActuator(options: UseSprayActuatorOptions = {}) {
     // Save & discard actions
     commitSpraySettings,
     discardDraft,
+
+    // Laser state & actions
+    laserOn,
+    laserManualOn,
+    laserBlinking,
+    manualDeadlineRemainingSec,
+    laserOnPwmUs,
+    laserOffPwmUs,
+    laserValueSource,
+    isLaserBusy,
+    isSavingLaserPwm,
+    laserError,
+    turnOnLaser,
+    turnOffLaser,
+    saveLaserPwm,
   };
 }
