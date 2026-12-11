@@ -101,6 +101,62 @@ export function formatDuration(totalSec: number | null | undefined): string {
   return `${s}s`;
 }
 
+export interface MissionPredictedInput {
+  distanceMeters: number;
+  pointCount: number;
+  cruiseMps?: number | null;
+  markingTool?: "SPRAY" | "LASER" | string | null;
+  mode?: "auto" | "manual" | string | null;
+  autoLaserOnSec?: number | null;
+}
+
+/**
+ * Estimates total mission duration (driving + per-point marking/settle dwell)
+ * for visible predicted mission time. Returns null when no route is loaded.
+ */
+export function estimateMissionPredictedSec(
+  input: MissionPredictedInput,
+): number | null {
+  const distanceM =
+    typeof input.distanceMeters === "number" &&
+    Number.isFinite(input.distanceMeters) &&
+    input.distanceMeters >= 0
+      ? input.distanceMeters
+      : 0;
+  const points =
+    typeof input.pointCount === "number" &&
+    Number.isFinite(input.pointCount) &&
+    input.pointCount > 0
+      ? Math.floor(input.pointCount)
+      : 0;
+  if (points === 0 && distanceM <= 0) return null;
+
+  const speed =
+    typeof input.cruiseMps === "number" &&
+    Number.isFinite(input.cruiseMps) &&
+    input.cruiseMps >= 0.1
+      ? input.cruiseMps
+      : 1.0;
+
+  const tool = String(input.markingTool ?? "SPRAY").trim().toUpperCase();
+  const mode = String(input.mode ?? "auto").trim().toLowerCase();
+  const laserHold =
+    typeof input.autoLaserOnSec === "number" &&
+    Number.isFinite(input.autoLaserOnSec) &&
+    input.autoLaserOnSec > 0
+      ? input.autoLaserOnSec
+      : 8.0;
+
+  const perPointDwellSec =
+    tool === "LASER"
+      ? mode === "auto"
+        ? laserHold + 1.5
+        : 2.0
+      : 4.0;
+
+  return Math.max(0, Math.round(distanceM / speed + points * perPointDwellSec));
+}
+
 /**
  * Formats backend `mission_time_s` as `MM:SS` (or `H:MM:SS` at >= 1 hour),
  * truncating fractional seconds without rounding up. Returns null when absent.

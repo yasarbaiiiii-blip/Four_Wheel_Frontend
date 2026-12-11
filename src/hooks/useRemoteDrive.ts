@@ -146,6 +146,10 @@ export function useRemoteDrive({
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const followTargetRef = useRef<GeoCoord | null>(null);
   const followTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // The rover-side follow controller ignores targets older than the latest
+  // sequence number. Keep this monotonic across drag gestures so a new drag
+  // cannot be mistaken for a late packet from the previous one.
+  const followSequenceRef = useRef(0);
   const mountedRef = useRef(true);
   const pendingToggleRef = useRef(false);
 
@@ -226,9 +230,14 @@ export function useRemoteDrive({
       const currentSocket = socketRef.current;
       if (!currentSocket || !socketConnected) return;
       try {
+        followSequenceRef.current =
+          followSequenceRef.current >= 4_000_000_000
+            ? 1
+            : followSequenceRef.current + 1;
         currentSocket.emit(PX4_SOCKET_EVENTS.REMOTE_FOLLOW, {
           lat: coord.latitude,
           lon: coord.longitude,
+          sequence: followSequenceRef.current,
         });
       } catch {
         // Ignore transport errors during teardown.

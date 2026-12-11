@@ -224,14 +224,17 @@ const FieldMapHostBase: React.FC = () => {
   const [dragAnchorCoord, setDragAnchorCoord] = useState<[number, number] | null>(null);
   const prevFollowingRef = useRef(false);
 
+  const remoteFollowEnabled = remoteFollow?.enabled === true;
+  const isFollowingRemote = remoteFollow?.isFollowing === true;
+
   useEffect(() => {
     const wasFollowing = prevFollowingRef.current;
-    prevFollowingRef.current = remoteFollow.isFollowing;
-    if (!remoteFollow.enabled || (wasFollowing && !remoteFollow.isFollowing)) {
+    prevFollowingRef.current = isFollowingRemote;
+    if (!remoteFollowEnabled || (wasFollowing && !isFollowingRemote)) {
       setDragFollowCoord(null);
       setDragAnchorCoord(null);
     }
-  }, [remoteFollow.enabled, remoteFollow.isFollowing]);
+  }, [remoteFollowEnabled, isFollowingRemote]);
 
   const clusterBarAnim = useRef(
     typeof Animated !== "undefined" && Animated?.Value
@@ -883,7 +886,7 @@ const FieldMapHostBase: React.FC = () => {
           )}
 
           {hasRoverPosition &&
-            (remoteFollow.enabled && PointAnnotation != null ? (
+            (remoteFollowEnabled && PointAnnotation != null ? (
               <PointAnnotation
                 key="rover-remote-follow"
                 id="rover-remote-follow"
@@ -897,19 +900,19 @@ const FieldMapHostBase: React.FC = () => {
                   };
                   setDragAnchorCoord([startCoord.longitude, startCoord.latitude]);
                   setDragFollowCoord(startCoord);
-                  remoteFollowHandlersRef.current?.onDragStart?.(startCoord);
+                  remoteFollowHandlersRef?.current?.onDragStart?.(startCoord);
                 }}
                 onDrag={(payload: any) => {
                   const nextCoord = extractPointAnnotationCoord(payload);
                   if (nextCoord) {
                     setDragFollowCoord(nextCoord);
-                    remoteFollowHandlersRef.current?.onDragMove?.(nextCoord);
+                    remoteFollowHandlersRef?.current?.onDragMove?.(nextCoord);
                   }
                 }}
                 onDragEnd={() => {
                   setDragFollowCoord(null);
                   setDragAnchorCoord(null);
-                  remoteFollowHandlersRef.current?.onDragEnd?.();
+                  remoteFollowHandlersRef?.current?.onDragEnd?.();
                 }}
               >
                 <View collapsable={false} style={styles.remoteFollowRoverWrap}>

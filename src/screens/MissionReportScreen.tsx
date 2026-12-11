@@ -201,7 +201,7 @@ import {
 } from "../utils/missionEdit";
 import {
   computeMissionProgress,
-  estimateRemainingSec,
+  estimateMissionPredictedSec,
   formatDuration,
   formatMissionClock,
   hrmsToMm,
@@ -5675,6 +5675,7 @@ export default function MissionReportScreen({
           nextLabel={backendNextLabel}
           nextFinishesMission={backendNextFinishesMission}
           autoLaserOnSec={backendAutoLaserOnSec}
+          cruiseMps={backendMission?.cruise_mps ?? null}
           missionTimeSec={canonicalMissionReport?.mission_time_s ?? backendMissionTimeSec}
           askingFailDecision={askingFailDecision}
           failRedoOnResume={failRedoOnResume}
@@ -6068,6 +6069,7 @@ interface MissionActivityExperienceProps {
   nextLabel?: string | null;
   nextFinishesMission?: boolean;
   autoLaserOnSec?: number | null;
+  cruiseMps?: number | null;
   missionTimeSec?: number | null;
   askingFailDecision?: boolean;
   failRedoOnResume?: boolean;
@@ -6305,6 +6307,7 @@ function MissionActivityExperience({
   nextLabel = null,
   nextFinishesMission = false,
   autoLaserOnSec = null,
+  cruiseMps = null,
   missionTimeSec = null,
   askingFailDecision = false,
   failRedoOnResume = false,
@@ -6523,7 +6526,6 @@ function MissionActivityExperience({
   const [isLeftCompactOpen, setIsLeftCompactOpen] = useState(false);
   const [isRightCompactOpen, setIsRightCompactOpen] = useState(false);
   const [speedUnitKmh, setSpeedUnitKmh] = useState(false);
-  const [distanceEtaMode, setDistanceEtaMode] = useState<"dist" | "eta">("dist");
   const hudModalAnim = useRef(new Animated.Value(0)).current;
 
   const openHudModal = useCallback((type: "rtk" | "battery" | "dynamics" | "odometer" | "brand") => {
@@ -6716,12 +6718,63 @@ function MissionActivityExperience({
     }
     return Math.min(routeKm, meters / 1000);
   }, [activityWaypoints, currentPoint, isDemoPoints, routeKm]);
-  const remainingKm = Math.max(0, totalKm - coveredKm);
 
-  const etaSeconds = isMissionActive
-    ? estimateRemainingSec(remainingKm * 1000, telemetry.speed)
-    : null;
-  const missionClock = formatMissionClock(missionTimeSec);
+  const predictedTimeSec = useMemo(() => {
+    if (isDemoPoints || activityWaypoints.length === 0) return null;
+    return estimateMissionPredictedSec({
+      distanceMeters: totalKm * 1000,
+      pointCount: activityWaypoints.length,
+      cruiseMps,
+      markingTool,
+      mode: mode ?? "auto",
+      autoLaserOnSec,
+    });
+  }, [activityWaypoints.length, autoLaserOnSec, cruiseMps, isDemoPoints, markingTool, mode, totalKm]);
+  const predictedClock = formatMissionClock(predictedTimeSec);
+
+  const runStartWallMsRef = useRef<number | null>(null);
+  const prevRunActiveRef = useRef(false);
+  const [fallbackRunSec, setFallbackRunSec] = useState<number | null>(null);
+  const timerRunningNow = Boolean(isStarting || isMissionActive);
+
+  useEffect(() => {
+    if (!hasMissionLoaded) {
+      runStartWallMsRef.current = null;
+      prevRunActiveRef.current = false;
+      setFallbackRunSec(null);
+      return;
+    }
+    if (missionTimeSec !== null) {
+      runStartWallMsRef.current = null;
+      setFallbackRunSec(null);
+      prevRunActiveRef.current = timerRunningNow;
+      return;
+    }
+    if (timerRunningNow) {
+      if (!prevRunActiveRef.current || runStartWallMsRef.current === null) {
+        runStartWallMsRef.current = Date.now();
+        setFallbackRunSec(0);
+      }
+      prevRunActiveRef.current = true;
+      const interval = setInterval(() => {
+        if (runStartWallMsRef.current !== null) {
+          setFallbackRunSec(
+            Math.max(0, Math.floor((Date.now() - runStartWallMsRef.current) / 1000)),
+          );
+        }
+      }, 1000);
+      return () => clearInterval(interval);
+    }
+    if (prevRunActiveRef.current && runStartWallMsRef.current !== null) {
+      setFallbackRunSec(
+        Math.max(0, Math.floor((Date.now() - runStartWallMsRef.current) / 1000)),
+      );
+      runStartWallMsRef.current = null;
+      prevRunActiveRef.current = false;
+    }
+  }, [hasMissionLoaded, missionTimeSec, timerRunningNow]);
+
+  const missionClock = formatMissionClock(missionTimeSec ?? fallbackRunSec);
 
   const missionAreaM2 = useMemo(() => {
     if (!activityWaypoints || activityWaypoints.length < 2) return null;
@@ -7418,6 +7471,14 @@ function MissionActivityExperience({
         <View style={fieldExperienceStyles.routeMeta}>
           <CommandMeta icon="map-marker-radius-outline" text={`${activityWaypoints.length} ${isDemoPoints ? "sample points" : "points"}`} />
           <CommandMeta icon="source-branch" text={`${routeKm.toFixed(1)} km`} />
+          {predictedClock !== null && (
+            <View style={fieldExperienceStyles.homePredictedPill}>
+              <MaterialCommunityIcons name="clock-outline" size={14} color="#0369A1" />
+              <Text style={fieldExperienceStyles.homePredictedText}>
+                Est ~{predictedClock}
+              </Text>
+            </View>
+          )}
         </View>
         <View style={[fieldExperienceStyles.card, fieldExperienceStyles.missionToolSection]}>
           <View style={fieldExperienceStyles.compactToolHeader}>
@@ -7566,6 +7627,57 @@ function MissionActivityExperience({
                   {doneCount} / {activityWaypoints.length} PTS
                 </Text>
               </View>
+
+              {/* 6. Predicted Mission Time (prominent visibility) */}
+              {predictedClock !== null && (
+                <View style={fieldExperienceStyles.topHudPredictedBadge}>
+                  <MaterialCommunityIcons name="timer-sand" size={15} color="#0369A1" />
+                  <Text style={fieldExperienceStyles.topHudPredictedVal}>
+                    PRED ~{predictedClock}
+                  </Text>
+                </View>
+              )}
+
+              {/* 7. Live Running Mission Timer (START -> STOP / COMPLETED) */}
+              {missionClock !== null && (
+                <View
+                  style={[
+                    fieldExperienceStyles.topHudTimerBadge,
+                    isMissionPaused
+                      ? fieldExperienceStyles.topHudTimerBadgePaused
+                      : timerRunningNow
+                        ? fieldExperienceStyles.topHudTimerBadgeRunning
+                        : fieldExperienceStyles.topHudTimerBadgeDone,
+                  ]}
+                >
+                  <View
+                    style={[
+                      fieldExperienceStyles.topHudTimerDot,
+                      {
+                        backgroundColor: isMissionPaused
+                          ? "#F59E0B"
+                          : timerRunningNow
+                            ? "#16B980"
+                            : "#64748B",
+                      },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      fieldExperienceStyles.topHudTimerVal,
+                      {
+                        color: isMissionPaused
+                          ? "#92400E"
+                          : timerRunningNow
+                            ? "#065F46"
+                            : "#0F172A",
+                      },
+                    ]}
+                  >
+                    {missionClock}
+                  </Text>
+                </View>
+              )}
             </View>
 
             {/* Right: Secondary Telemetry Drawer Button, E-STOP, Close Button */}
@@ -7734,7 +7846,7 @@ function MissionActivityExperience({
               <View style={fieldExperienceStyles.compactFooterRow}>
                 <Text style={fieldExperienceStyles.compactFooterText}>
                   {missionClock ? `Mission ${missionClock} · ` : ""}
-                  ETA: {formatDuration(etaSeconds)} · {coveredKm.toFixed(2)} km done
+                  {coveredKm.toFixed(2)} km done
                 </Text>
               </View>
             </View>
@@ -7854,6 +7966,40 @@ function MissionActivityExperience({
                       {doneCount} / {activityWaypoints.length} Done
                     </Text>
                   </View>
+                  {predictedClock !== null && (
+                    <View style={fieldExperienceStyles.progressPredictedPill}>
+                      <Text style={fieldExperienceStyles.progressPredictedText}>
+                        Pred ~{predictedClock}
+                      </Text>
+                    </View>
+                  )}
+                  {missionClock !== null && (
+                    <View
+                      style={[
+                        fieldExperienceStyles.progressTimerPill,
+                        isMissionPaused
+                          ? fieldExperienceStyles.progressTimerPillPaused
+                          : timerRunningNow
+                            ? fieldExperienceStyles.progressTimerPillRunning
+                            : fieldExperienceStyles.progressTimerPillDone,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          fieldExperienceStyles.progressTimerText,
+                          {
+                            color: isMissionPaused
+                              ? "#92400E"
+                              : timerRunningNow
+                                ? "#065F46"
+                                : "#0F172A",
+                          },
+                        ]}
+                      >
+                        {missionClock}
+                      </Text>
+                    </View>
+                  )}
                 </View>
                 <View style={fieldExperienceStyles.progressPercentBadgeMinimal}>
                   <Text style={fieldExperienceStyles.progressPercentBadgeTextMinimal}>{progressPct}%</Text>
@@ -8597,7 +8743,9 @@ const fieldExperienceStyles = StyleSheet.create({
   homeHeader: { position: "absolute", top: 0, left: 0, right: 0, height: 64, backgroundColor: "rgba(250,252,255,0.99)", flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 18, borderBottomWidth: 1, borderBottomColor: "#D9E3F0", zIndex: 23, shadowColor: "#10244B", shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.1, shadowRadius: 10, elevation: 6 }, homeHeaderDark: { backgroundColor: "#10244B", borderBottomColor: "#29446F" }, homeBrand: { flexDirection: "row", alignItems: "center", gap: 10, minWidth: 182 }, homeBrandIcon: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "#1475EE", shadowColor: "#1475EE", shadowOpacity: 0.25, shadowRadius: 8, elevation: 4 }, homeBrandTitle: { color: "#10244B", fontSize: 19, fontWeight: "900", letterSpacing: -0.45 }, homeBrandTitleDark: { color: "#F8FAFC" }, homeSignals: { flexDirection: "row", alignItems: "center", gap: 8, marginLeft: 18, padding: 4, borderRadius: 15, backgroundColor: "#EDF3FB", borderWidth: 1, borderColor: "#E1EAF5" }, homeSignalsDark: { backgroundColor: "#0C1C3B", borderColor: "#29446F" }, homeSignal: { minWidth: 76, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingVertical: 7, borderRadius: 10, backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "#E1EAF5" }, homeSignalDark: { backgroundColor: "#173563", borderColor: "#29446F" }, homeSignalTitle: { color: "#486384", fontSize: 9, fontWeight: "900", letterSpacing: 0.35, textTransform: "uppercase" }, homeSignalTitleDark: { color: "#D8E6FA" }, homeSignalSub: { color: "#122750", fontSize: 10, fontWeight: "800", marginTop: 2, maxWidth: 64 }, homeSignalSubDark: { color: "#B6C6DF" }, homeDivider: { display: "none" }, homeDividerDark: { backgroundColor: "#36537B" }, homeControls: { flexDirection: "row", alignItems: "center", gap: 8, marginLeft: "auto", paddingLeft: 12, borderLeftWidth: 1, borderLeftColor: "#D9E3F0" }, homeControlsDark: { borderLeftColor: "#29446F" }, homeControl: { height: 38, borderRadius: 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 11, borderWidth: 1 }, homeThemeButton: { backgroundColor: "#1475EE", borderColor: "#1475EE", shadowColor: "#1475EE", shadowOpacity: 0.24, shadowRadius: 7, elevation: 3 }, homeThemeButtonDark: { backgroundColor: "#2A83F2", borderColor: "#4C9AF5" }, homeSettingsButton: { backgroundColor: "#F4F8FE", borderColor: "#D3E2FB" }, homeControlDark: { backgroundColor: "#173563", borderColor: "#29446F" }, homeControlLabel: { color: "#FFFFFF", fontSize: 9, fontWeight: "900", letterSpacing: 0.55 }, homeSettingsLabel: { color: "#173563", fontSize: 9, fontWeight: "900", letterSpacing: 0.45 }, homeSettingsLabelDark: { color: "#F8FAFC" },
   overview: { position: "absolute", top: 64, right: 0, bottom: 0, width: 410, padding: 16, overflow: "hidden", backgroundColor: "rgba(250,252,255,0.98)", borderLeftWidth: 1, borderLeftColor: "#D9E3F0", zIndex: 22 }, overviewContent: { padding: 18, paddingBottom: 34 },
   railHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }, eyebrow: { color: "#6681AD", fontSize: 10, letterSpacing: 1.2, fontWeight: "800" }, missionTitle: { color: "#10244B", fontSize: 30, lineHeight: 36, fontWeight: "800", marginTop: 2, maxWidth: 215 }, liveBadge: { flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "#E6F8F1", paddingHorizontal: 11, paddingVertical: 8, borderRadius: 20 }, dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#16B980" }, liveText: { color: "#1B5360", fontSize: 11, fontWeight: "800" },
-  routeMeta: { flexDirection: "row", gap: 13, marginTop: 8, paddingBottom: 7 }, meta: { flexDirection: "row", alignItems: "center", gap: 4 }, metaText: { color: "#526B93", fontSize: 11, fontWeight: "700" }, tabs: { height: 42, backgroundColor: "#EAF0F8", borderRadius: 11, padding: 3, flexDirection: "row", marginBottom: 12 }, tab: { flex: 1, justifyContent: "center", alignItems: "center", borderRadius: 8 }, tabActive: { backgroundColor: "#1475EE" }, tabText: { color: "#426189", fontSize: 12, fontWeight: "800" }, tabActiveText: { color: "#fff", fontSize: 12, fontWeight: "800" },
+  routeMeta: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 10, marginTop: 8, paddingBottom: 7 }, meta: { flexDirection: "row", alignItems: "center", gap: 4 }, metaText: { color: "#526B93", fontSize: 11, fontWeight: "700" },
+  homePredictedPill: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: "#F0F9FF", borderWidth: 1, borderColor: "#BAE6FD", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
+  homePredictedText: { color: "#0369A1", fontSize: 13.5, fontWeight: "800", fontVariant: ["tabular-nums"] }, tabs: { height: 42, backgroundColor: "#EAF0F8", borderRadius: 11, padding: 3, flexDirection: "row", marginBottom: 12 }, tab: { flex: 1, justifyContent: "center", alignItems: "center", borderRadius: 8 }, tabActive: { backgroundColor: "#1475EE" }, tabText: { color: "#426189", fontSize: 12, fontWeight: "800" }, tabActiveText: { color: "#fff", fontSize: 12, fontWeight: "800" },
   card: { borderWidth: 1, borderColor: "#DDE7F3", borderRadius: 15, padding: 13, marginTop: 8 }, missionActivityCard: { flex: 1, minHeight: 0, padding: 14, overflow: "hidden", backgroundColor: "#FCFDFF", shadowColor: "#315987", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 10, elevation: 3 }, cardHeading: { flexDirection: "row", alignItems: "center", gap: 7 }, cardTitle: { color: "#152A50", fontWeight: "800", fontSize: 15, flex: 1 },
   liveNow: { color: "#13A978", fontSize: 10, fontWeight: "900", letterSpacing: 0.6 }, telemetryRow: { flexDirection: "row", justifyContent: "space-between", marginTop: 12 }, telemetry: { width: "24%", alignItems: "center" }, telemetryValue: { color: "#1A3159", fontWeight: "800", fontSize: 11, marginTop: 5, maxWidth: 78 }, telemetryLabel: { color: "#7183A1", fontSize: 9, marginTop: 2 },
   activityHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, activityTitleGroup: { flexDirection: "row", alignItems: "center", gap: 10 }, activityTitle: { color: "#10244B", fontSize: 16, fontWeight: "900" }, activityTitleIcon: { width: 40, height: 40, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: "#1475EE", shadowColor: "#1475EE", shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.2, shadowRadius: 7, elevation: 3 }, activityHeaderActions: { flexDirection: "row", alignItems: "center", gap: 6 }, activityStateBadge: { minWidth: 58, height: 28, paddingHorizontal: 9, borderRadius: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, borderWidth: 1 }, activityStateLive: { backgroundColor: "#E9F9F2", borderColor: "#C8EEDD" }, activityStateDemo: { backgroundColor: "#FFF5DF", borderColor: "#FFE1A8" }, activityStateDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#16B980" }, activityStateDotDemo: { backgroundColor: "#E89A24" }, activityStateText: { color: "#148263", fontSize: 9, fontWeight: "900", letterSpacing: 0.6 }, activityStateTextDemo: { color: "#B66A06" }, editAllButton: { height: 30, paddingHorizontal: 9, borderRadius: 10, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: "#EEF5FF", borderWidth: 1, borderColor: "#D2E4FB" }, editAllButtonActive: { backgroundColor: "#1475EE", borderColor: "#1475EE" }, editAllText: { color: "#1475EE", fontSize: 8, fontWeight: "900" }, editAllTextActive: { color: "#FFFFFF" },
@@ -8905,6 +9053,55 @@ const fieldExperienceStyles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: "500",
   },
+  topHudPredictedBadge: {
+    height: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    backgroundColor: "#F0F9FF",
+    borderWidth: 1.5,
+    borderColor: "#BAE6FD",
+    borderRadius: 8,
+  },
+  topHudPredictedVal: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: "#0369A1",
+    fontVariant: ["tabular-nums"],
+  },
+  topHudTimerBadge: {
+    height: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingHorizontal: 13,
+    borderWidth: 1.5,
+    borderRadius: 8,
+  },
+  topHudTimerBadgeRunning: {
+    backgroundColor: "#ECFDF5",
+    borderColor: "#16B980",
+  },
+  topHudTimerBadgePaused: {
+    backgroundColor: "#FFFBEB",
+    borderColor: "#F59E0B",
+  },
+  topHudTimerBadgeDone: {
+    backgroundColor: "#F1F5F9",
+    borderColor: "#CBD5E1",
+  },
+  topHudTimerDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  topHudTimerVal: {
+    fontSize: 15,
+    fontWeight: "900",
+    letterSpacing: 0.4,
+    fontVariant: ["tabular-nums"],
+  },
   topHudBatterySegmentRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -9138,6 +9335,43 @@ const fieldExperienceStyles = StyleSheet.create({
     color: "#1475EE",
     fontSize: 12,
     fontWeight: "500",
+  },
+  progressPredictedPill: {
+    backgroundColor: "#F0F9FF",
+    borderWidth: 1,
+    borderColor: "#BAE6FD",
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  progressPredictedText: {
+    color: "#0369A1",
+    fontSize: 13.5,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  progressTimerPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1.5,
+  },
+  progressTimerPillRunning: {
+    backgroundColor: "#ECFDF5",
+    borderColor: "#16B980",
+  },
+  progressTimerPillPaused: {
+    backgroundColor: "#FFFBEB",
+    borderColor: "#F59E0B",
+  },
+  progressTimerPillDone: {
+    backgroundColor: "#F1F5F9",
+    borderColor: "#CBD5E1",
+  },
+  progressTimerText: {
+    fontSize: 14.5,
+    fontWeight: "900",
+    fontVariant: ["tabular-nums"],
   },
   progressBarTrackMinimal: {
     width: "100%",

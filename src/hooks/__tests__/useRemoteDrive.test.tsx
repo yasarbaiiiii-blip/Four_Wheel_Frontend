@@ -333,6 +333,7 @@ describe("useRemoteDrive", () => {
     expect(socket.emit).toHaveBeenLastCalledWith("remote_follow", {
       lat: p1.latitude,
       lon: p1.longitude,
+      sequence: 1,
     });
 
     act(() => {
@@ -342,6 +343,7 @@ describe("useRemoteDrive", () => {
     expect(socket.emit).toHaveBeenLastCalledWith("remote_follow", {
       lat: p2.latitude,
       lon: p2.longitude,
+      sequence: 2,
     });
 
     // Finger lifted: stops timer and sends remote_drive {0, 0} once

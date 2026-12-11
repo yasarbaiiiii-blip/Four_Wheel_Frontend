@@ -1,8 +1,10 @@
 import {
   computeMissionProgress,
   elapsedSec,
+  estimateMissionPredictedSec,
   estimateRemainingSec,
   formatDuration,
+  formatMissionClock,
   hrmsToMm,
   pointAccuracyMm,
 } from "../missionProgressMetrics";
@@ -105,5 +107,36 @@ describe("formatDuration / elapsedSec", () => {
     expect(elapsedSec(1_000, 6_000)).toBe(5);
     expect(elapsedSec(null, 6_000)).toBeNull();
     expect(elapsedSec(9_000, 6_000)).toBe(0);
+  });
+});
+
+describe("estimateMissionPredictedSec", () => {
+  it("returns null when there are no points and no distance", () => {
+    expect(estimateMissionPredictedSec({ distanceMeters: 0, pointCount: 0 })).toBeNull();
+  });
+
+  it("accounts for cruise speed and per-point SPRAY or AUTO LASER dwell", () => {
+    // 100 m @ 0.5 m/s = 200 s + 5 SPRAY points * 4 s = 220 s
+    expect(
+      estimateMissionPredictedSec({
+        distanceMeters: 100,
+        pointCount: 5,
+        cruiseMps: 0.5,
+        markingTool: "SPRAY",
+        mode: "auto",
+      }),
+    ).toBe(220);
+
+    // 100 m @ 1.0 m/s = 100 s + 4 AUTO LASER points * (6 + 1.5) s = 130 s
+    const laserSec = estimateMissionPredictedSec({
+      distanceMeters: 100,
+      pointCount: 4,
+      cruiseMps: 1.0,
+      markingTool: "LASER",
+      mode: "auto",
+      autoLaserOnSec: 6,
+    });
+    expect(laserSec).toBe(130);
+    expect(formatMissionClock(laserSec)).toBe("02:10");
   });
 });
