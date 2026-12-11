@@ -307,4 +307,17 @@ describe("failed point and last-point lifecycle fields", () => {
     expect(view.failRedoOnResume).toBe(false);
     expect(view.failDecision?.point_id).toBe("P0002");
   });
+
+  it("propagates mission_time_s cleanly from both socket and REST snapshots", () => {
+    const slice = buildMissionLifecycleSlice(
+      socketPayload({ mission_time_s: 135.4 }),
+      2000,
+    );
+    expect(
+      resolveEffectiveMissionLifecycle(slice, PAUSED_BLOCKED, 1000).missionTimeSec,
+    ).toBe(135.4);
+    expect(
+      resolveEffectiveMissionLifecycle({}, { ...PAUSED_BLOCKED, mission_time_s: null }, 1000).missionTimeSec,
+    ).toBeNull();
+  });
 });

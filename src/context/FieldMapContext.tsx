@@ -54,6 +54,17 @@ export interface MissionMoveHandlers {
   onDragStateChange?: (dragging: boolean) => void;
 }
 
+export interface MissionRemoteFollowHandlers {
+  onDragStart?: (coord: { latitude: number; longitude: number }) => void;
+  onDragMove?: (coord: { latitude: number; longitude: number }) => void;
+  onDragEnd?: () => void;
+}
+
+export interface MissionRemoteFollowState {
+  enabled: boolean;
+  isFollowing: boolean;
+}
+
 export interface FieldMapContextValue {
   activeSurface: FieldMapSurface;
   setActiveSurface: (surface: FieldMapSurface) => void;
@@ -69,6 +80,9 @@ export interface FieldMapContextValue {
   markingPressRef: MutableRefObject<MarkingPressHandler | null>;
   missionPressRef: MutableRefObject<MapPressHandler | null>;
   missionMoveHandlersRef: MutableRefObject<MissionMoveHandlers | null>;
+  remoteFollow: MissionRemoteFollowState;
+  setRemoteFollowState: (next: MissionRemoteFollowState) => void;
+  remoteFollowHandlersRef: MutableRefObject<MissionRemoteFollowHandlers | null>;
 }
 
 const EMPTY_SNAPSHOT: FieldMapSnapshot = {
@@ -89,9 +103,22 @@ export function FieldMapProvider({
   const [sharedCamera, setSharedCameraState] = useState<FieldMapCamera | null>(
     null,
   );
+  const [remoteFollow, setRemoteFollow] = useState<MissionRemoteFollowState>({
+    enabled: false,
+    isFollowing: false,
+  });
   const markingPressRef = useRef<MarkingPressHandler | null>(null);
   const missionPressRef = useRef<MapPressHandler | null>(null);
   const missionMoveHandlersRef = useRef<MissionMoveHandlers | null>(null);
+  const remoteFollowHandlersRef = useRef<MissionRemoteFollowHandlers | null>(null);
+
+  const setRemoteFollowState = useCallback((next: MissionRemoteFollowState) => {
+    setRemoteFollow((prev) =>
+      prev.enabled === next.enabled && prev.isFollowing === next.isFollowing
+        ? prev
+        : next,
+    );
+  }, []);
 
   const setActiveSurface = useCallback((surface: FieldMapSurface) => {
     setActiveSurfaceState(surface);
@@ -171,6 +198,9 @@ export function FieldMapProvider({
       markingPressRef,
       missionPressRef,
       missionMoveHandlersRef,
+      remoteFollow,
+      setRemoteFollowState,
+      remoteFollowHandlersRef,
     }),
     [
       activeSurface,
@@ -181,6 +211,8 @@ export function FieldMapProvider({
       setMissionSnapshot,
       sharedCamera,
       setSharedCamera,
+      remoteFollow,
+      setRemoteFollowState,
     ],
   );
 

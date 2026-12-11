@@ -267,6 +267,8 @@ export const PX4_SOCKET_EVENTS = {
     "emergency_stop",
   REMOTE_DRIVE:
     "remote_drive",
+  REMOTE_FOLLOW:
+    "remote_follow",
   JOYSTICK_ACQUIRE:
     "joystick_acquire",
   JOYSTICK_COMMAND:

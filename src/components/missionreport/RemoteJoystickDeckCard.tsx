@@ -19,8 +19,35 @@ import type { RemoteState } from "../../services/missionApi";
 import type { RemoteDriveVector } from "../../hooks/useRemoteDrive";
 import {
   PrecisionGimbalJoystick,
+  type JoystickCardinalAxis,
   type JoystickVector,
 } from "../manual/PrecisionGimbalJoystick";
+
+export function formatCardinalAxisLabel(axis: JoystickCardinalAxis): string {
+  switch (axis) {
+    case "FWD":
+      return "STRAIGHT ▲";
+    case "REV":
+      return "REVERSE ▼";
+    case "PIVOT_L":
+      return "PIVOT ↺";
+    case "PIVOT_R":
+      return "PIVOT ↻";
+    default:
+      return "IDLE";
+  }
+}
+
+export function deriveActiveAxis(command: RemoteDriveVector): JoystickCardinalAxis {
+  if (Math.abs(command.forward) >= Math.abs(command.turn)) {
+    if (command.forward > 0.02) return "FWD";
+    if (command.forward < -0.02) return "REV";
+    return "IDLE";
+  }
+  if (command.turn < -0.02) return "PIVOT_L";
+  if (command.turn > 0.02) return "PIVOT_R";
+  return "IDLE";
+}
 
 export interface RemoteJoystickDeckCardProps {
   /** Whether the gimbal joystick panel replaces the controls card */
@@ -53,10 +80,12 @@ export const RemoteJoystickDeckCard: React.FC<RemoteJoystickDeckCardProps> = ({
   children,
 }) => {
   const [throwPct, setThrowPct] = useState(0);
+  const [liveAxis, setLiveAxis] = useState<JoystickCardinalAxis>("IDLE");
 
   const handleVectorChange = useCallback(
     (vec: JoystickVector) => {
       setThrowPct(Math.round(vec.throwRatio * 100));
+      setLiveAxis(vec.axis);
       onStickCommand(vec.y, vec.x);
     },
     [onStickCommand],
@@ -64,6 +93,7 @@ export const RemoteJoystickDeckCard: React.FC<RemoteJoystickDeckCardProps> = ({
 
   const handleVectorRelease = useCallback(() => {
     setThrowPct(0);
+    setLiveAxis("IDLE");
     onStickRelease();
   }, [onStickRelease]);
 
@@ -84,6 +114,8 @@ export const RemoteJoystickDeckCard: React.FC<RemoteJoystickDeckCardProps> = ({
 
   const isTransitioningOut = remoteState === "DISARMING" || isDisabling;
   const stickEnabled = !isTransitioningOut && !stopLatched;
+  const activeAxis =
+    liveAxis !== "IDLE" ? liveAxis : deriveActiveAxis(activeCommand);
 
   return (
     <View
@@ -99,11 +131,16 @@ export const RemoteJoystickDeckCard: React.FC<RemoteJoystickDeckCardProps> = ({
             ]}
           />
           <View>
-            <Text style={styles.titleText}>
-              {offlinePreview ? "REMOTE PREVIEW" : "REMOTE DRIVE"}
-            </Text>
+            <View style={styles.titleRow}>
+              <Text style={styles.titleText}>
+                {offlinePreview ? "REMOTE PREVIEW" : "REMOTE DRIVE"}
+              </Text>
+              <View style={styles.modeTag}>
+                <Text style={styles.modeTagText}>4-WAY</Text>
+              </View>
+            </View>
             <Text style={styles.subtitleText}>
-              Max {ceilingSpeed.toFixed(2)} m/s
+              {displayedSpeed.toFixed(2)} / Max {ceilingSpeed.toFixed(2)} m/s
             </Text>
           </View>
         </View>
@@ -124,20 +161,73 @@ export const RemoteJoystickDeckCard: React.FC<RemoteJoystickDeckCardProps> = ({
         </TouchableOpacity>
       </View>
 
-      <View style={styles.gimbalWrap}>
-        <PrecisionGimbalJoystick
-          size={196}
-          enabled={stickEnabled}
-          onChange={handleVectorChange}
-          onRelease={handleVectorRelease}
-        />
+      <View style={styles.bezelFrame}>
+        <Text
+          style={[
+            styles.bezelLabel,
+            styles.bezelTop,
+            activeAxis === "FWD" && styles.bezelLabelFwd,
+          ]}
+        >
+          FWD
+        </Text>
+
+        <View style={styles.bezelMiddleRow}>
+          <Text
+            style={[
+              styles.bezelLabel,
+              styles.bezelSide,
+              activeAxis === "PIVOT_L" && styles.bezelLabelPivot,
+            ]}
+          >
+            ↺ L
+          </Text>
+
+          <PrecisionGimbalJoystick
+            size={188}
+            enabled={stickEnabled}
+            onChange={handleVectorChange}
+            onRelease={handleVectorRelease}
+          />
+
+          <Text
+            style={[
+              styles.bezelLabel,
+              styles.bezelSide,
+              activeAxis === "PIVOT_R" && styles.bezelLabelPivot,
+            ]}
+          >
+            R ↻
+          </Text>
+        </View>
+
+        <Text
+          style={[
+            styles.bezelLabel,
+            styles.bezelBottom,
+            activeAxis === "REV" && styles.bezelLabelRev,
+          ]}
+        >
+          REV
+        </Text>
       </View>
 
       <View style={styles.telemetryStrip}>
         <View style={styles.telemetryCell}>
-          <Text style={styles.telemetryLabel}>SPEED</Text>
-          <Text style={styles.telemetryValue}>
-            {displayedSpeed.toFixed(2)} m/s
+          <Text style={styles.telemetryLabel}>DRIVE AXIS</Text>
+          <Text
+            style={[
+              styles.telemetryValue,
+              activeAxis === "FWD"
+                ? styles.axisFwd
+                : activeAxis === "REV"
+                  ? styles.axisRev
+                  : activeAxis === "PIVOT_L" || activeAxis === "PIVOT_R"
+                    ? styles.axisPivot
+                    : null,
+            ]}
+          >
+            {formatCardinalAxisLabel(activeAxis)}
           </Text>
         </View>
 
@@ -212,11 +302,30 @@ const styles = StyleSheet.create({
   statusDotPreview: {
     backgroundColor: "#F97316",
   },
+  titleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
   titleText: {
     color: "#F8FAFC",
     fontSize: 11,
     fontWeight: "800",
     letterSpacing: 0.7,
+  },
+  modeTag: {
+    backgroundColor: "#1E293B",
+    borderWidth: 1,
+    borderColor: "#334155",
+    borderRadius: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  modeTagText: {
+    color: "#38BDF8",
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 0.5,
   },
   subtitleText: {
     color: "#94A3B8",
@@ -244,10 +353,42 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     letterSpacing: 0.4,
   },
-  gimbalWrap: {
+  bezelFrame: {
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 2,
+    gap: 4,
+  },
+  bezelMiddleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  bezelLabel: {
+    color: "#64748B",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.8,
+  },
+  bezelTop: {
+    marginBottom: 1,
+  },
+  bezelBottom: {
+    marginTop: 1,
+  },
+  bezelSide: {
+    minWidth: 26,
+    textAlign: "center",
+  },
+  bezelLabelFwd: {
+    color: "#4ADE80",
+  },
+  bezelLabelRev: {
+    color: "#FB923C",
+  },
+  bezelLabelPivot: {
+    color: "#38BDF8",
   },
   telemetryStrip: {
     flexDirection: "row",
@@ -279,6 +420,15 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
     marginTop: 1,
+  },
+  axisFwd: {
+    color: "#4ADE80",
+  },
+  axisRev: {
+    color: "#FB923C",
+  },
+  axisPivot: {
+    color: "#38BDF8",
   },
   throwActive: {
     color: "#F97316",

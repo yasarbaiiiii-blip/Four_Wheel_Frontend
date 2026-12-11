@@ -101,6 +101,22 @@ export function formatDuration(totalSec: number | null | undefined): string {
   return `${s}s`;
 }
 
+/**
+ * Formats backend `mission_time_s` as `MM:SS` (or `H:MM:SS` at >= 1 hour),
+ * truncating fractional seconds without rounding up. Returns null when absent.
+ */
+export function formatMissionClock(seconds: number | null | undefined): string | null {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) {
+    return null;
+  }
+  const t = Math.floor(seconds);
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const s = t % 60;
+  const two = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${two(m)}:${two(s)}`;
+}
+
 /** Elapsed seconds between two instants; null when the start is unknown. */
 export function elapsedSec(
   startMs: number | null | undefined,

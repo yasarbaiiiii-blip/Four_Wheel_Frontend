@@ -39,6 +39,7 @@ export const MISSION_RUNTIME_LIFECYCLE_KEYS = [
   "next_label",
   "next_finishes_mission",
   "auto_laser_on_s",
+  "mission_time_s",
   "asking_fail_decision",
   "fail_redo_on_resume",
   "pause_available",
@@ -166,6 +167,7 @@ export interface MissionLifecycleSlice {
   next_label?: string | null;
   next_finishes_mission?: boolean;
   auto_laser_on_s?: number | null;
+  mission_time_s?: number | null;
   asking_fail_decision?: boolean;
   fail_decision?: LifecycleRecord | null;
   fail_redo_on_resume?: boolean;
@@ -196,6 +198,7 @@ export const MISSION_LIFECYCLE_SLICE_KEYS = [
   "next_label",
   "next_finishes_mission",
   "auto_laser_on_s",
+  "mission_time_s",
   "asking_fail_decision",
   "fail_redo_on_resume",
   "pause_available",
@@ -259,6 +262,11 @@ export function buildMissionLifecycleSlice(
       Number.isFinite(event.auto_laser_on_s)
         ? event.auto_laser_on_s
         : null,
+    mission_time_s:
+      typeof event.mission_time_s === "number" &&
+      Number.isFinite(event.mission_time_s)
+        ? event.mission_time_s
+        : null,
     asking_fail_decision: optionalBoolean(event.asking_fail_decision),
     fail_decision:
       event.fail_decision &&
@@ -319,6 +327,7 @@ export interface EffectiveMissionLifecycle {
   nextLabel: string | null;
   nextFinishesMission: boolean;
   autoLaserOnSec: number | null;
+  missionTimeSec: number | null;
   askingFailDecision: boolean;
   failDecision: LifecycleRecord | null;
   failRedoOnResume: boolean;
@@ -377,6 +386,11 @@ export function resolveEffectiveMissionLifecycle(
         Number.isFinite(slice.auto_laser_on_s)
           ? slice.auto_laser_on_s
           : null,
+      missionTimeSec:
+        typeof slice.mission_time_s === "number" &&
+        Number.isFinite(slice.mission_time_s)
+          ? slice.mission_time_s
+          : null,
       askingFailDecision: slice.asking_fail_decision === true,
       failDecision: slice.fail_decision ?? null,
       failRedoOnResume: slice.fail_redo_on_resume === true,
@@ -401,6 +415,7 @@ export function resolveEffectiveMissionLifecycle(
       nextLabel: null,
       nextFinishesMission: false,
       autoLaserOnSec: null,
+      missionTimeSec: null,
       askingFailDecision: false,
       failDecision: null,
       failRedoOnResume: false,
@@ -426,6 +441,11 @@ export function resolveEffectiveMissionLifecycle(
       typeof mission.auto_laser_on_s === "number" &&
       Number.isFinite(mission.auto_laser_on_s)
         ? mission.auto_laser_on_s
+        : null,
+    missionTimeSec:
+      typeof mission.mission_time_s === "number" &&
+      Number.isFinite(mission.mission_time_s)
+        ? mission.mission_time_s
         : null,
     askingFailDecision: mission.asking_fail_decision === true,
     failDecision:

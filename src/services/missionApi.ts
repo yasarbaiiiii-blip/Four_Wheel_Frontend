@@ -198,6 +198,7 @@ export interface MissionRuntimeState {
   fail_decision?: FailDecisionInfo | null;
   fail_redo_on_resume?: boolean;
   auto_laser_on_s?: number | null;
+  mission_time_s?: number | null;
   retry_enabled?: boolean;
   slope_tilt_enabled?: boolean;
   along_tilt_enabled?: boolean;
@@ -566,6 +567,9 @@ export interface CanonicalMissionReport {
 
   /** Concluding statement / narrative for the mission run. */
   statement?: string | null;
+
+  /** Total elapsed mission run duration recorded by rover timing monitor (seconds). */
+  mission_time_s?: number | null;
 
   summary:
     MissionReportSummary;

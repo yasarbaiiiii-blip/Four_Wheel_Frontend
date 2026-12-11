@@ -310,4 +310,61 @@ describe("useRemoteDrive", () => {
 
     hook.unmount();
   });
+
+  it("streams remote_follow every 80 ms on icon drag, sends remote_drive 0 on release, and yields to joystick", () => {
+    const socket = createSocketStub();
+    const hook = mountHook({
+      socket,
+      socketConnected: true,
+      remoteState: "ON",
+      remoteAvailable: true,
+      missionState: "PAUSED",
+      stopLatched: false,
+    });
+
+    const p1 = { latitude: 13.0720612, longitude: 80.2619641 };
+    const p2 = { latitude: 13.07208, longitude: 80.26198 };
+
+    act(() => {
+      hook.current.startIconFollow(p1);
+    });
+    expect(hook.current.isFollowingIcon).toBe(true);
+    expect(socket.emit).toHaveBeenCalledTimes(1);
+    expect(socket.emit).toHaveBeenLastCalledWith("remote_follow", {
+      lat: p1.latitude,
+      lon: p1.longitude,
+    });
+
+    act(() => {
+      hook.current.updateIconFollow(p2);
+      jest.advanceTimersByTime(80);
+    });
+    expect(socket.emit).toHaveBeenLastCalledWith("remote_follow", {
+      lat: p2.latitude,
+      lon: p2.longitude,
+    });
+
+    // Finger lifted: stops timer and sends remote_drive {0, 0} once
+    act(() => {
+      hook.current.endIconFollow();
+    });
+    expect(hook.current.isFollowingIcon).toBe(false);
+    expect(socket.emit).toHaveBeenLastCalledWith("remote_drive", {
+      forward: 0,
+      turn: 0,
+    });
+
+    // Start dragging again, then touch joystick: drag cancels immediately and joystick takes over
+    act(() => {
+      hook.current.startIconFollow(p1);
+      hook.current.updateStickCommand(0.5, 0);
+    });
+    expect(hook.current.isFollowingIcon).toBe(false);
+    expect(socket.emit).toHaveBeenLastCalledWith("remote_drive", {
+      forward: 0.5,
+      turn: 0,
+    });
+
+    hook.unmount();
+  });
 });

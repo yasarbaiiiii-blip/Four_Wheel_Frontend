@@ -15,7 +15,15 @@ import {
   PointAnnotation,
 } from "@rnmapbox/maps";
 import { RoverVehicleIcon } from "./RoverVehicleIcon";
-import { NativeTrajectoryLayer, NativeWaypointLayer } from "./NativeMapLayers";
+import {
+  NativeRemoteFollowTetherLayer,
+  NativeTrajectoryLayer,
+  NativeWaypointLayer,
+} from "./NativeMapLayers";
+import {
+  buildRemoteFollowTetherGeoJson,
+  type GeoCoord,
+} from "../../utils/remoteFollow";
 import { RadialOrbitDial, type OrbitClusterMember } from "./RadialOrbitDial";
 import {
   isErrorWaypointStatus,
@@ -113,6 +121,8 @@ const FieldMapHostBase: React.FC = () => {
     markingPressRef,
     missionPressRef,
     missionMoveHandlersRef,
+    remoteFollow,
+    remoteFollowHandlersRef,
     sharedCamera,
     setSharedCamera,
   } = useFieldMap();
@@ -209,6 +219,19 @@ const FieldMapHostBase: React.FC = () => {
 
   const [activeOrbitMembers, setActiveOrbitMembers] = useState<OrbitClusterMember[]>([]);
   const [isOrbitOpen, setIsOrbitOpen] = useState(false);
+
+  const [dragFollowCoord, setDragFollowCoord] = useState<GeoCoord | null>(null);
+  const [dragAnchorCoord, setDragAnchorCoord] = useState<[number, number] | null>(null);
+  const prevFollowingRef = useRef(false);
+
+  useEffect(() => {
+    const wasFollowing = prevFollowingRef.current;
+    prevFollowingRef.current = remoteFollow.isFollowing;
+    if (!remoteFollow.enabled || (wasFollowing && !remoteFollow.isFollowing)) {
+      setDragFollowCoord(null);
+      setDragAnchorCoord(null);
+    }
+  }, [remoteFollow.enabled, remoteFollow.isFollowing]);
 
   const clusterBarAnim = useRef(
     typeof Animated !== "undefined" && Animated?.Value
@@ -832,16 +855,77 @@ const FieldMapHostBase: React.FC = () => {
                   );
                 }))}
 
-          {hasRoverPosition && (
-            <MarkerView
-              coordinate={[rover.lon, rover.lat]}
-              anchor={{ x: 0.5, y: 0.5 }}
-              allowOverlap
-              style={{ backgroundColor: "transparent" }}
-            >
-              <RoverVehicleIcon heading={rover.heading} status={roverStatus} />
-            </MarkerView>
+          {hasRoverPosition && dragFollowCoord && (
+            <>
+              {(() => {
+                const tether = buildRemoteFollowTetherGeoJson(
+                  { latitude: rover.lat, longitude: rover.lon },
+                  dragFollowCoord,
+                );
+                return tether ? (
+                  <NativeRemoteFollowTetherLayer
+                    sourceId="remote-follow-tether"
+                    layerId="remote-follow-tether-line"
+                    shape={tether as any}
+                  />
+                ) : null;
+              })()}
+              <MarkerView
+                key="rover-real-anchor"
+                coordinate={[rover.lon, rover.lat]}
+                anchor={{ x: 0.5, y: 0.5 }}
+                allowOverlap
+                style={{ backgroundColor: "transparent" }}
+              >
+                <View pointerEvents="none" style={styles.realRoverAnchorDot} />
+              </MarkerView>
+            </>
           )}
+
+          {hasRoverPosition &&
+            (remoteFollow.enabled && PointAnnotation != null ? (
+              <PointAnnotation
+                key="rover-remote-follow"
+                id="rover-remote-follow"
+                coordinate={dragAnchorCoord ?? [rover.lon, rover.lat]}
+                anchor={{ x: 0.5, y: 0.5 }}
+                draggable
+                onDragStart={(payload: any) => {
+                  const startCoord = extractPointAnnotationCoord(payload) ?? {
+                    latitude: rover.lat,
+                    longitude: rover.lon,
+                  };
+                  setDragAnchorCoord([startCoord.longitude, startCoord.latitude]);
+                  setDragFollowCoord(startCoord);
+                  remoteFollowHandlersRef.current?.onDragStart?.(startCoord);
+                }}
+                onDrag={(payload: any) => {
+                  const nextCoord = extractPointAnnotationCoord(payload);
+                  if (nextCoord) {
+                    setDragFollowCoord(nextCoord);
+                    remoteFollowHandlersRef.current?.onDragMove?.(nextCoord);
+                  }
+                }}
+                onDragEnd={() => {
+                  setDragFollowCoord(null);
+                  setDragAnchorCoord(null);
+                  remoteFollowHandlersRef.current?.onDragEnd?.();
+                }}
+              >
+                <View collapsable={false} style={styles.remoteFollowRoverWrap}>
+                  <RoverVehicleIcon heading={rover.heading} status={roverStatus} />
+                </View>
+              </PointAnnotation>
+            ) : (
+              <MarkerView
+                coordinate={[rover.lon, rover.lat]}
+                anchor={{ x: 0.5, y: 0.5 }}
+                allowOverlap
+                style={{ backgroundColor: "transparent" }}
+              >
+                <RoverVehicleIcon heading={rover.heading} status={roverStatus} />
+              </MarkerView>
+            ))}
         </MapView>
       ) : (
         <View style={styles.map} />
@@ -1041,6 +1125,29 @@ const styles = StyleSheet.create({
   clusterCloseBtn: {
     marginLeft: 4,
     padding: 2,
+  },
+  realRoverAnchorDot: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: "#10B981",
+    borderWidth: 2.5,
+    borderColor: "#FFFFFF",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.35,
+    shadowRadius: 3,
+    elevation: 5,
+  },
+  remoteFollowRoverWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 2,
+    borderColor: "rgba(56, 189, 248, 0.85)",
+    backgroundColor: "rgba(56, 189, 248, 0.16)",
+    alignItems: "center",
+    justifyContent: "center",
   },
 });
 

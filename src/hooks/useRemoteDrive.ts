@@ -23,6 +23,11 @@ import {
   type RemoteState,
 } from "../services/missionApi";
 import { canEnableRemoteInMissionState } from "../utils/rppControlModeLabel";
+import {
+  REMOTE_FOLLOW_INTERVAL_MS,
+  isValidGeoCoord,
+  type GeoCoord,
+} from "../utils/remoteFollow";
 
 export const REMOTE_DRIVE_INTERVAL_MS = 80; // 12.5 Hz (within required 50-100 ms)
 const STICK_DEADBAND = 0.04;
@@ -61,11 +66,16 @@ export interface UseRemoteDriveResult {
   canEnableRemote: boolean;
   blockedReason: string | null;
   activeCommand: RemoteDriveVector;
+  isFollowingIcon: boolean;
+  followTarget: GeoCoord | null;
   enableRemote: () => Promise<boolean>;
   disableRemote: () => Promise<boolean>;
   toggleRemote: (enabled: boolean) => Promise<boolean>;
   updateStickCommand: (forward: number, turn: number) => void;
   releaseStick: () => void;
+  startIconFollow: (coord: GeoCoord) => void;
+  updateIconFollow: (coord: GeoCoord) => void;
+  endIconFollow: () => void;
 }
 
 function clampUnit(value: number): number {
@@ -128,10 +138,14 @@ export function useRemoteDrive({
     forward: 0,
     turn: 0,
   });
+  const [isFollowingIcon, setIsFollowingIcon] = useState(false);
+  const [followTarget, setFollowTarget] = useState<GeoCoord | null>(null);
 
   const latestCommandRef = useRef<RemoteDriveVector>({ forward: 0, turn: 0 });
   const isTouchingRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const followTargetRef = useRef<GeoCoord | null>(null);
+  const followTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const mountedRef = useRef(true);
   const pendingToggleRef = useRef(false);
 
@@ -182,6 +196,13 @@ export function useRemoteDrive({
     }
   }, []);
 
+  const stopFollowTimer = useCallback(() => {
+    if (followTimerRef.current !== null) {
+      clearInterval(followTimerRef.current);
+      followTimerRef.current = null;
+    }
+  }, []);
+
   const emitDrivePacket = useCallback(
     (vector: RemoteDriveVector) => {
       if (offlinePreview) return;
@@ -197,6 +218,100 @@ export function useRemoteDrive({
       }
     },
     [offlinePreview, socketConnected],
+  );
+
+  const emitFollowPacket = useCallback(
+    (coord: GeoCoord) => {
+      if (offlinePreview) return;
+      const currentSocket = socketRef.current;
+      if (!currentSocket || !socketConnected) return;
+      try {
+        currentSocket.emit(PX4_SOCKET_EVENTS.REMOTE_FOLLOW, {
+          lat: coord.latitude,
+          lon: coord.longitude,
+        });
+      } catch {
+        // Ignore transport errors during teardown.
+      }
+    },
+    [offlinePreview, socketConnected],
+  );
+
+  const endIconFollow = useCallback(() => {
+    const wasFollowing =
+      followTimerRef.current !== null || followTargetRef.current !== null;
+    stopFollowTimer();
+    followTargetRef.current = null;
+    if (mountedRef.current) {
+      setIsFollowingIcon(false);
+      setFollowTarget(null);
+    }
+    if (wasFollowing && !offlinePreview) {
+      emitDrivePacket({ forward: 0, turn: 0 });
+    }
+  }, [emitDrivePacket, offlinePreview, stopFollowTimer]);
+
+  const cancelFollowWithoutStop = useCallback(() => {
+    stopFollowTimer();
+    followTargetRef.current = null;
+    if (mountedRef.current) {
+      setIsFollowingIcon(false);
+      setFollowTarget(null);
+    }
+  }, [stopFollowTimer]);
+
+  const startIconFollow = useCallback(
+    (coord: GeoCoord) => {
+      if (
+        !isRemoteOn ||
+        !isValidGeoCoord(coord) ||
+        (!offlinePreview && (!socketConnected || stopLatched))
+      ) {
+        return;
+      }
+      // Joystick and drag must never run simultaneously.
+      if (isTouchingRef.current || timerRef.current !== null) {
+        isTouchingRef.current = false;
+        stopStreamTimer();
+        latestCommandRef.current = { forward: 0, turn: 0 };
+        if (mountedRef.current) {
+          setActiveCommand({ forward: 0, turn: 0 });
+        }
+      }
+      followTargetRef.current = coord;
+      if (mountedRef.current) {
+        setIsFollowingIcon(true);
+        setFollowTarget(coord);
+      }
+      if (offlinePreview) return;
+      emitFollowPacket(coord);
+      if (followTimerRef.current === null) {
+        followTimerRef.current = setInterval(() => {
+          if (followTargetRef.current) {
+            emitFollowPacket(followTargetRef.current);
+          }
+        }, REMOTE_FOLLOW_INTERVAL_MS);
+      }
+    },
+    [
+      emitFollowPacket,
+      isRemoteOn,
+      offlinePreview,
+      socketConnected,
+      stopLatched,
+      stopStreamTimer,
+    ],
+  );
+
+  const updateIconFollow = useCallback(
+    (coord: GeoCoord) => {
+      if (followTargetRef.current === null || !isValidGeoCoord(coord)) return;
+      followTargetRef.current = coord;
+      if (mountedRef.current) {
+        setFollowTarget(coord);
+      }
+    },
+    [],
   );
 
   const releaseStick = useCallback(() => {
@@ -221,6 +336,11 @@ export function useRemoteDrive({
         return;
       }
 
+      // Priority rule: touching the joystick stops any active icon drag timer immediately.
+      if (followTimerRef.current !== null || followTargetRef.current !== null) {
+        cancelFollowWithoutStop();
+      }
+
       const normalized = normalizeRemoteVector(forwardRaw, turnRaw);
       latestCommandRef.current = normalized;
       setActiveCommand(normalized);
@@ -242,6 +362,7 @@ export function useRemoteDrive({
       }
     },
     [
+      cancelFollowWithoutStop,
       emitDrivePacket,
       isRemoteOn,
       offlinePreview,
@@ -262,8 +383,9 @@ export function useRemoteDrive({
   useEffect(() => {
     if (!isRemoteOn || (!offlinePreview && (!socketConnected || stopLatched))) {
       releaseStick();
+      endIconFollow();
     }
-  }, [isRemoteOn, offlinePreview, releaseStick, socketConnected, stopLatched]);
+  }, [endIconFollow, isRemoteOn, offlinePreview, releaseStick, socketConnected, stopLatched]);
 
   // Listen for socket disconnect directly to guarantee zero dangling timer
   useEffect(() => {
@@ -271,16 +393,20 @@ export function useRemoteDrive({
     const handleDisconnect = () => {
       isTouchingRef.current = false;
       stopStreamTimer();
+      stopFollowTimer();
+      followTargetRef.current = null;
       latestCommandRef.current = { forward: 0, turn: 0 };
       if (mountedRef.current) {
         setActiveCommand({ forward: 0, turn: 0 });
+        setIsFollowingIcon(false);
+        setFollowTarget(null);
       }
     };
     socket.on("disconnect", handleDisconnect);
     return () => {
       socket.off?.("disconnect", handleDisconnect);
     };
-  }, [offlinePreview, socket, stopStreamTimer]);
+  }, [offlinePreview, socket, stopFollowTimer, stopStreamTimer]);
 
   // App backgrounding / screen lock -> immediately send zero once & stop stream
   useEffect(() => {
@@ -289,25 +415,35 @@ export function useRemoteDrive({
       (nextState: AppStateStatus) => {
         if (nextState !== "active") {
           releaseStick();
+          endIconFollow();
         }
       },
     );
     return () => {
       subscription.remove();
     };
-  }, [releaseStick]);
+  }, [endIconFollow, releaseStick]);
 
   // Component unmount cleanup
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      const wasActive = isTouchingRef.current || timerRef.current !== null;
+      const wasActive =
+        isTouchingRef.current ||
+        timerRef.current !== null ||
+        followTimerRef.current !== null ||
+        followTargetRef.current !== null;
       isTouchingRef.current = false;
       if (timerRef.current !== null) {
         clearInterval(timerRef.current);
         timerRef.current = null;
       }
+      if (followTimerRef.current !== null) {
+        clearInterval(followTimerRef.current);
+        followTimerRef.current = null;
+      }
+      followTargetRef.current = null;
       if (wasActive && !offlinePreview) {
         try {
           socketRef.current?.emit(PX4_SOCKET_EVENTS.REMOTE_DRIVE, {
@@ -326,6 +462,7 @@ export function useRemoteDrive({
       if (offlinePreview) {
         if (!enabled) {
           releaseStick();
+          endIconFollow();
         }
         setOfflineEnabled(enabled);
         return true;
@@ -340,6 +477,7 @@ export function useRemoteDrive({
 
       if (!enabled) {
         releaseStick();
+        endIconFollow();
       }
 
       pendingToggleRef.current = true;
@@ -377,7 +515,7 @@ export function useRemoteDrive({
         }
       }
     },
-    [blockedReason, offlinePreview, onError, onMissionUpdate, releaseStick],
+    [blockedReason, endIconFollow, offlinePreview, onError, onMissionUpdate, releaseStick],
   );
 
   const enableRemote = useCallback(() => toggleRemote(true), [toggleRemote]);
@@ -392,10 +530,15 @@ export function useRemoteDrive({
     canEnableRemote,
     blockedReason,
     activeCommand,
+    isFollowingIcon,
+    followTarget,
     enableRemote,
     disableRemote,
     toggleRemote,
     updateStickCommand,
     releaseStick,
+    startIconFollow,
+    updateIconFollow,
+    endIconFollow,
   };
 }

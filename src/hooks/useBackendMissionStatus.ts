@@ -85,6 +85,7 @@ export interface BackendMissionStatus {
   nextLabel: string | null;
   nextFinishesMission: boolean;
   autoLaserOnSec: number | null;
+  missionTimeSec: number | null;
 
   /** Operator inquiry for 31-35mm tolerance marking decision */
   askingOperator: boolean;
@@ -215,6 +216,7 @@ const EMPTY_MISSION: BackendMissionStatus = {
   nextLabel: null,
   nextFinishesMission: false,
   autoLaserOnSec: null,
+  missionTimeSec: null,
 
   askingOperator: false,
   askPointId: null,
@@ -788,6 +790,10 @@ function mergeMissionPayload(
       source.auto_laser_on_s !== undefined
         ? toFiniteNumberOrNull(source.auto_laser_on_s)
         : previous.autoLaserOnSec,
+    missionTimeSec:
+      source.mission_time_s !== undefined
+        ? toFiniteNumberOrNull(source.mission_time_s)
+        : previous.missionTimeSec,
 
     askingOperator:
       source.asking_operator !== undefined

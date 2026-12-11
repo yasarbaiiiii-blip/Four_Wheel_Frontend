@@ -489,3 +489,29 @@ export const NativeExtensionPointLayer = memo(function NativeExtensionPointLayer
     </ShapeSource>
   );
 });
+
+const REMOTE_FOLLOW_TETHER_STYLE: React.ComponentProps<typeof LineLayer>["style"] = {
+  lineColor: [
+    "case",
+    ["==", ["get", "out_of_range"], 1],
+    "#EF4444",
+    "#38BDF8",
+  ] as any,
+  lineWidth: 3.5,
+  lineDasharray: [2.5, 2],
+  lineCap: "round",
+  lineJoin: "round",
+  lineOpacity: 0.92,
+};
+
+export const NativeRemoteFollowTetherLayer = memo(function NativeRemoteFollowTetherLayer({
+  sourceId,
+  layerId,
+  shape,
+}: Pick<NativeMapLayerProps, "sourceId" | "layerId" | "shape">) {
+  return (
+    <ShapeSource id={sourceId} shape={shape}>
+      <LineLayer id={layerId} style={REMOTE_FOLLOW_TETHER_STYLE} />
+    </ShapeSource>
+  );
+});

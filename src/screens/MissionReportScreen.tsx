@@ -201,9 +201,9 @@ import {
 } from "../utils/missionEdit";
 import {
   computeMissionProgress,
-  elapsedSec,
   estimateRemainingSec,
   formatDuration,
+  formatMissionClock,
   hrmsToMm,
   pointAccuracyMm,
   type PointStatusMap,
@@ -346,6 +346,8 @@ export default function MissionReportScreen({
     setMarkingSnapshot,
     missionPressRef,
     missionMoveHandlersRef,
+    setRemoteFollowState,
+    remoteFollowHandlersRef,
   } = useFieldMap();
   const {
     preview,
@@ -1310,6 +1312,12 @@ export default function MissionReportScreen({
     (typeof backendMission?.auto_laser_on_s === "number" &&
     Number.isFinite(backendMission.auto_laser_on_s)
       ? backendMission.auto_laser_on_s
+      : null);
+  const backendMissionTimeSec =
+    effectiveLifecycle.missionTimeSec ??
+    (typeof backendMission?.mission_time_s === "number" &&
+    Number.isFinite(backendMission.mission_time_s)
+      ? backendMission.mission_time_s
       : null);
 
   /**
@@ -3012,6 +3020,10 @@ export default function MissionReportScreen({
     };
 
     const formatDuration = () => {
+      const authoritativeClock = formatMissionClock(
+        canonicalMissionReport?.mission_time_s ?? backendMissionTimeSec,
+      );
+      if (authoritativeClock !== null) return authoritativeClock;
       const startTime = displayData.startTime;
       const endTime = displayData.endTime;
       if (!startTime || !endTime) return "N/A";
@@ -4037,6 +4049,11 @@ export default function MissionReportScreen({
     return {
       startedAt: text(mission?.started_at),
       finishedAt: text(mission?.completed_at),
+      missionTimeSec:
+        typeof response.report.mission_time_s === "number" &&
+        Number.isFinite(response.report.mission_time_s)
+          ? response.report.mission_time_s
+          : null,
     };
   }, [getReportForExport]);
 
@@ -5536,6 +5553,34 @@ export default function MissionReportScreen({
     onError: handleRemoteError,
   });
 
+  useEffect(() => {
+    remoteFollowHandlersRef.current = {
+      onDragStart: remoteDrive.startIconFollow,
+      onDragMove: remoteDrive.updateIconFollow,
+      onDragEnd: remoteDrive.endIconFollow,
+    };
+    setRemoteFollowState({
+      enabled: isVisible && remoteDrive.isRemoteOn,
+      isFollowing: remoteDrive.isFollowingIcon,
+    });
+  }, [
+    isVisible,
+    remoteDrive.endIconFollow,
+    remoteDrive.isFollowingIcon,
+    remoteDrive.isRemoteOn,
+    remoteDrive.startIconFollow,
+    remoteDrive.updateIconFollow,
+    remoteFollowHandlersRef,
+    setRemoteFollowState,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      remoteFollowHandlersRef.current = null;
+      setRemoteFollowState({ enabled: false, isFollowing: false });
+    };
+  }, [remoteFollowHandlersRef, setRemoteFollowState]);
+
   // Mission mode is now managed by RoverContext and synced with Mission Ops Panel
   // Initial mode is set to 'DGPS Mark' by default in context
 
@@ -5565,6 +5610,11 @@ export default function MissionReportScreen({
           edgeToEdge
           isVisible={isVisible}
           onMapPress={handleMapPress}
+          remoteFollowEnabled={remoteDrive.isRemoteOn}
+          isFollowingRemote={remoteDrive.isFollowingIcon}
+          onRemoteFollowDragStart={remoteDrive.startIconFollow}
+          onRemoteFollowDragMove={remoteDrive.updateIconFollow}
+          onRemoteFollowDragEnd={remoteDrive.endIconFollow}
         />
         )}
       </View>
@@ -5625,6 +5675,7 @@ export default function MissionReportScreen({
           nextLabel={backendNextLabel}
           nextFinishesMission={backendNextFinishesMission}
           autoLaserOnSec={backendAutoLaserOnSec}
+          missionTimeSec={canonicalMissionReport?.mission_time_s ?? backendMissionTimeSec}
           askingFailDecision={askingFailDecision}
           failRedoOnResume={failRedoOnResume}
           canChangeMode={(effectiveLifecycle.state ?? backendMissionState) === "READY" && backendMission?.accepted_for_start === true}
@@ -6017,6 +6068,7 @@ interface MissionActivityExperienceProps {
   nextLabel?: string | null;
   nextFinishesMission?: boolean;
   autoLaserOnSec?: number | null;
+  missionTimeSec?: number | null;
   askingFailDecision?: boolean;
   failRedoOnResume?: boolean;
   canChangeMode?: boolean;
@@ -6253,6 +6305,7 @@ function MissionActivityExperience({
   nextLabel = null,
   nextFinishesMission = false,
   autoLaserOnSec = null,
+  missionTimeSec = null,
   askingFailDecision = false,
   failRedoOnResume = false,
   canChangeMode, stopLatched, onEmergencyStopRecorded,
@@ -6665,24 +6718,10 @@ function MissionActivityExperience({
   }, [activityWaypoints, currentPoint, isDemoPoints, routeKm]);
   const remainingKm = Math.max(0, totalKm - coveredKm);
 
-  // Elapsed / ETA: real clock and measured speed only; "—" when unknown.
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (!isMissionActive) return undefined;
-    setNowMs(Date.now());
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [isMissionActive]);
-  const startMs = missionStartTime instanceof Date ? missionStartTime.getTime() : null;
-  const endMs = missionEndTime instanceof Date ? missionEndTime.getTime() : null;
-  const elapsedSeconds = isMissionActive
-    ? elapsedSec(startMs, nowMs)
-    : endMs !== null
-      ? elapsedSec(startMs, endMs)
-      : null;
   const etaSeconds = isMissionActive
     ? estimateRemainingSec(remainingKm * 1000, telemetry.speed)
     : null;
+  const missionClock = formatMissionClock(missionTimeSec);
 
   const missionAreaM2 = useMemo(() => {
     if (!activityWaypoints || activityWaypoints.length < 2) return null;
@@ -7691,10 +7730,11 @@ function MissionActivityExperience({
                 </View>
               </View>
 
-              {/* Compact Footer: Time & Distance */}
+              {/* Compact Footer: Rover Mission Time & Distance */}
               <View style={fieldExperienceStyles.compactFooterRow}>
                 <Text style={fieldExperienceStyles.compactFooterText}>
-                  ELAPSED: {formatDuration(elapsedSeconds)} · ETA: {formatDuration(etaSeconds)} · {coveredKm.toFixed(2)} km done
+                  {missionClock ? `Mission ${missionClock} · ` : ""}
+                  ETA: {formatDuration(etaSeconds)} · {coveredKm.toFixed(2)} km done
                 </Text>
               </View>
             </View>

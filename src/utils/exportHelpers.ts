@@ -10,6 +10,7 @@
 import type { RawGnssSurveySnapshot } from '../services/missionApi';
 import type { WaypointUiStatus } from '../types/missionWaypointStatus';
 import { isErrorWaypointStatus } from '../types/missionWaypointStatus';
+import { formatMissionClock } from './missionProgressMetrics';
 import {
   GNSS_LIMITS_MM,
   GNSS_RATINGS,
@@ -61,6 +62,8 @@ export interface ReportTiming {
   runEnd?: string | null;
   /** Concluding statement / narrative for the mission run */
   statement?: string | null;
+  /** Authoritative rover-recorded mission run time in seconds (`report.mission_time_s`). */
+  missionTimeSec?: number | null;
 }
 
 // ── Model ────────────────────────────────────────────────────────────────────
@@ -268,9 +271,10 @@ export function buildMissionReportModel(input: {
     startedAt: started ? formatDateTime(started) : NO_TIME,
     finishedAt: finished ? formatDateTime(finished) : NO_TIME,
     totalMissionTime:
-      started && finished
+      formatMissionClock(input.timing?.missionTimeSec) ??
+      (started && finished
         ? formatTotalTime(finished.getTime() - started.getTime())
-        : NO_TIME,
+        : NO_TIME),
     ratingCounts,
     ratedPoints: rated,
     averageMm: rated > 0 ? Math.round(mmSum / rated) : null,
