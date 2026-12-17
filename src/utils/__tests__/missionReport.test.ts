@@ -140,7 +140,7 @@ describe("buildMissionReportModel", () => {
 });
 
 describe("generateReportCsv", () => {
-  it("writes the same ten columns, quotes text and keeps blanks for no measurement", () => {
+  it("writes all telemetry columns, quotes text and keeps blanks for no measurement", () => {
     const { rows } = model({
       waypoints: [{ sn: 1, row: "01", block: 'A "north", 2', pile: "01", lat: 1, lon: 2 }],
       statusMap: { 1: { status: "completed", survey: survey(8) } },
@@ -150,7 +150,11 @@ describe("generateReportCsv", () => {
     const [header, line] = csv.replace("﻿", "").split("\n");
     expect(header.split(",")).toHaveLength(REPORT_COLUMNS.length);
     expect(header).toContain("GNSS accuracy (mm)");
-    expect(header).not.toMatch(/Along|Cross|Overall|Altitude/);
+    expect(header).toContain("Along (mm)");
+    expect(header).toContain("Before Tilt Overall (mm)");
+    expect(header).toContain("After Tilt Overall (mm)");
+    expect(header).toContain("Retries");
+    expect(header).toContain("RC Used");
     expect(line).toContain('"A ""north"", 2"');
     expect(line).toContain(",8,Excellent,");
   });
@@ -197,9 +201,69 @@ describe("generatePDFHTML", () => {
     expect(html).toContain("Operator requested stop during leg 2 of 4. 3/8 points marked before stop.");
   });
 
-  it("no longer shows Along, Cross or Overall", () => {
-    const html = generatePDFHTML(model());
-    expect(html).not.toMatch(/Along|Cross|Overall/);
+  it("includes Lowest/Average/Highest overall accuracy, Run Controls, and renders all 4 templates", () => {
+    const richModel = model({
+      statusMap: {
+        1: {
+          status: "completed",
+          timestamp: "2026-10-12T05:12:07Z",
+          retryCount: 2,
+          rcUsed: true,
+          survey: {
+            available: true,
+            radial_error_mm: 5.2,
+            along_track_error_mm: 4.2,
+            cross_track_error_mm: -3.1,
+            tilt_used: true,
+            tilt_slope_deg: 2.35,
+            tilt_motor_deg: 2.3,
+            before_tilt: { available: true, along_track_error_mm: 24.5, cross_track_error_mm: -19.0, overall_accuracy_mm: 31.0 },
+            after_tilt: { available: true, along_track_error_mm: 4.2, cross_track_error_mm: -3.1, overall_accuracy_mm: 5.2 },
+          },
+        },
+        2: { status: "completed", timestamp: "2026-10-12T05:14:00Z", survey: survey(19.4) },
+      },
+      timing: {
+        ...timing,
+        missionId: "SOLAR-BLK-A-042",
+        slopeTiltEnabled: true,
+        retryEnabled: true,
+        retryCount: 2,
+        pauseCount: 2,
+        pauseReasons: ["Operator", "PAUSE_RC"],
+        rcUsed: true,
+        rcUsedCount: 1,
+      },
+    });
+    expect(richModel.stats.minOverallMm).toBeCloseTo(5.2, 1);
+    expect(richModel.stats.maxOverallMm).toBeCloseTo(19.4, 1);
+    expect(richModel.stats.tiltModeLabel).toBe("SLOPE TILT");
+    expect(richModel.stats.totalRetries).toBe(2);
+    expect(richModel.stats.pauseCount).toBe(2);
+    expect(richModel.stats.rcUsed).toBe(true);
+
+    const classic = generatePDFHTML(richModel, "classic");
+    expect(classic).toContain("Overall accuracy (mm)");
+    expect(classic).toContain("Before Tilt");
+    expect(classic).toContain("After Tilt");
+    expect(classic).toContain("Pole Tilt");
+    expect(classic).toContain("Auto Retry");
+    expect(classic).toContain("Pauses");
+    expect(classic).toContain("RC Used");
+    expect(classic).not.toContain("Final Stop");
+
+    const diag = generatePDFHTML(richModel, "tilt_diagnostics");
+    expect(diag).toContain("Tilt &amp; Precision Diagnostics");
+    expect(diag).toContain("Before Tilt (mm)");
+    expect(diag).toContain("After Tilt / Result (mm)");
+
+    const audit = generatePDFHTML(richModel, "operations_audit");
+    expect(audit).toContain("Operations &amp; Intervention Audit");
+    expect(audit).toContain("Field Interventions &amp; Exceptions");
+
+    const handover = generatePDFHTML(richModel, "client_handover");
+    expect(handover).toContain("CLIENT HANDOVER SUMMARY");
+    expect(handover).toContain("Mission Total / Avg");
   });
 
   it("escapes text that comes from the uploaded mission file", () => {

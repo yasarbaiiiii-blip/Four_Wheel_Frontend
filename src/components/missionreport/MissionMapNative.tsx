@@ -19,7 +19,11 @@ import {
   NativeWaypointLayer,
 } from "../shared/NativeMapLayers";
 import {
+  REMOTE_FOLLOW_MIN_DRAW_DISTANCE_M,
+  appendPolylineSample,
+  buildRemoteFollowPathGeoJson,
   buildRemoteFollowTetherGeoJson,
+  polylineLengthMeters,
   type GeoCoord,
 } from "../../utils/remoteFollow";
 import { RadialOrbitDial, type OrbitClusterMember } from "../shared/RadialOrbitDial";
@@ -180,7 +184,15 @@ const MissionMapNativeBase: React.FC<Props> = ({
 
   const [dragFollowCoord, setDragFollowCoord] = useState<GeoCoord | null>(null);
   const [dragAnchorCoord, setDragAnchorCoord] = useState<[number, number] | null>(null);
+  const [dragPathCoords, setDragPathCoords] = useState<GeoCoord[]>([]);
   const prevFollowingRef = useRef(false);
+
+  const minDrawMeters = REMOTE_FOLLOW_MIN_DRAW_DISTANCE_M;
+  const dragDrawnMeters = useMemo(
+    () => polylineLengthMeters(dragPathCoords),
+    [dragPathCoords],
+  );
+  const dragThresholdMet = dragDrawnMeters >= minDrawMeters;
 
   useEffect(() => {
     const wasFollowing = prevFollowingRef.current;
@@ -188,6 +200,7 @@ const MissionMapNativeBase: React.FC<Props> = ({
     if (!remoteFollowEnabled || (wasFollowing && !isFollowingRemote)) {
       setDragFollowCoord(null);
       setDragAnchorCoord(null);
+      setDragPathCoords([]);
     }
   }, [remoteFollowEnabled, isFollowingRemote]);
 
@@ -526,13 +539,14 @@ const MissionMapNativeBase: React.FC<Props> = ({
           />
         )}
 
-        {mapRover && dragFollowCoord && (
+        {mapRover && (dragPathCoords.length >= 2 || dragFollowCoord) && (
           <>
             {(() => {
-              const tether = buildRemoteFollowTetherGeoJson(
-                { latitude: mapRover.lat, longitude: mapRover.lon },
-                dragFollowCoord,
-              );
+              const roverCoord = { latitude: mapRover.lat, longitude: mapRover.lon };
+              const tether =
+                dragPathCoords.length >= 2
+                  ? buildRemoteFollowPathGeoJson(dragPathCoords, minDrawMeters, roverCoord)
+                  : buildRemoteFollowTetherGeoJson(roverCoord, dragFollowCoord);
               return tether ? (
                 <NativeRemoteFollowTetherLayer
                   sourceId="mission-remote-follow-tether"
@@ -569,6 +583,7 @@ const MissionMapNativeBase: React.FC<Props> = ({
                     : { latitude: mapRover.lat, longitude: mapRover.lon };
                 setDragAnchorCoord([startCoord.longitude, startCoord.latitude]);
                 setDragFollowCoord(startCoord);
+                setDragPathCoords([startCoord]);
                 onRemoteFollowDragStart?.(startCoord);
               }}
               onDrag={(payload: any) => {
@@ -576,12 +591,14 @@ const MissionMapNativeBase: React.FC<Props> = ({
                 if (Array.isArray(coords) && coords.length >= 2 && isValidLngLat(Number(coords[0]), Number(coords[1]))) {
                   const nextCoord = { latitude: Number(coords[1]), longitude: Number(coords[0]) };
                   setDragFollowCoord(nextCoord);
+                  setDragPathCoords((prev) => appendPolylineSample(prev, nextCoord));
                   onRemoteFollowDragMove?.(nextCoord);
                 }
               }}
               onDragEnd={() => {
                 setDragFollowCoord(null);
                 setDragAnchorCoord(null);
+                setDragPathCoords([]);
                 onRemoteFollowDragEnd?.();
               }}
             >
@@ -657,6 +674,41 @@ const MissionMapNativeBase: React.FC<Props> = ({
         members={activeOrbitMembers}
         onClose={() => setIsOrbitOpen(false)}
       />
+
+      {remoteFollowEnabled && (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.dragFollowHudPill,
+            dragPathCoords.length === 0
+              ? styles.dragFollowHudPillReady
+              : dragThresholdMet
+                ? styles.dragFollowHudPillActive
+                : styles.dragFollowHudPillDrawing,
+          ]}
+        >
+          <View
+            style={[
+              styles.dragFollowHudDot,
+              {
+                backgroundColor:
+                  dragPathCoords.length === 0
+                    ? "#38BDF8"
+                    : dragThresholdMet
+                      ? "#10B981"
+                      : "#F59E0B",
+              },
+            ]}
+          />
+          <Text style={styles.dragFollowHudText}>
+            {dragPathCoords.length === 0
+              ? `REMOTE ON · Drag rover icon ≥ ${minDrawMeters.toFixed(1)} m to drive · Lift to STOP`
+              : dragThresholdMet
+                ? `HOLDING (${dragDrawnMeters.toFixed(1)} m) · Following line · Lift to STOP`
+                : `Draw ${dragDrawnMeters.toFixed(1)} / ${minDrawMeters.toFixed(1)} m to start`}
+          </Text>
+        </View>
+      )}
 
       <OfflineMapStatusBadge />
 
@@ -770,6 +822,39 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(56, 189, 248, 0.16)",
     alignItems: "center",
     justifyContent: "center",
+  },
+  dragFollowHudPill: {
+    position: "absolute",
+    top: 118,
+    left: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+    backgroundColor: "rgba(15, 23, 42, 0.92)",
+    borderWidth: 1.5,
+    zIndex: 32,
+  },
+  dragFollowHudPillReady: {
+    borderColor: "#38BDF8",
+  },
+  dragFollowHudPillDrawing: {
+    borderColor: "#F59E0B",
+  },
+  dragFollowHudPillActive: {
+    borderColor: "#10B981",
+  },
+  dragFollowHudDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  dragFollowHudText: {
+    color: "#F8FAFC",
+    fontSize: 12,
+    fontWeight: "700",
   },
 });
 

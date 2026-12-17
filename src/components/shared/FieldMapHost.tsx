@@ -21,7 +21,11 @@ import {
   NativeWaypointLayer,
 } from "./NativeMapLayers";
 import {
+  REMOTE_FOLLOW_MIN_DRAW_DISTANCE_M,
+  appendPolylineSample,
+  buildRemoteFollowPathGeoJson,
   buildRemoteFollowTetherGeoJson,
+  polylineLengthMeters,
   type GeoCoord,
 } from "../../utils/remoteFollow";
 import { RadialOrbitDial, type OrbitClusterMember } from "./RadialOrbitDial";
@@ -222,10 +226,17 @@ const FieldMapHostBase: React.FC = () => {
 
   const [dragFollowCoord, setDragFollowCoord] = useState<GeoCoord | null>(null);
   const [dragAnchorCoord, setDragAnchorCoord] = useState<[number, number] | null>(null);
+  const [dragPathCoords, setDragPathCoords] = useState<GeoCoord[]>([]);
   const prevFollowingRef = useRef(false);
 
   const remoteFollowEnabled = remoteFollow?.enabled === true;
   const isFollowingRemote = remoteFollow?.isFollowing === true;
+  const minDrawMeters =
+    remoteFollow?.minDrawMeters ?? REMOTE_FOLLOW_MIN_DRAW_DISTANCE_M;
+  const dragDrawnMeters =
+    remoteFollow?.drawnMeters ?? polylineLengthMeters(dragPathCoords);
+  const dragThresholdMet =
+    remoteFollow?.thresholdMet ?? dragDrawnMeters >= minDrawMeters;
 
   useEffect(() => {
     const wasFollowing = prevFollowingRef.current;
@@ -233,6 +244,7 @@ const FieldMapHostBase: React.FC = () => {
     if (!remoteFollowEnabled || (wasFollowing && !isFollowingRemote)) {
       setDragFollowCoord(null);
       setDragAnchorCoord(null);
+      setDragPathCoords([]);
     }
   }, [remoteFollowEnabled, isFollowingRemote]);
 
@@ -858,13 +870,21 @@ const FieldMapHostBase: React.FC = () => {
                   );
                 }))}
 
-          {hasRoverPosition && dragFollowCoord && (
+          {hasRoverPosition && (dragPathCoords.length >= 2 || dragFollowCoord) && (
             <>
               {(() => {
-                const tether = buildRemoteFollowTetherGeoJson(
-                  { latitude: rover.lat, longitude: rover.lon },
-                  dragFollowCoord,
-                );
+                const roverCoord = { latitude: rover.lat, longitude: rover.lon };
+                const tether =
+                  dragPathCoords.length >= 2
+                    ? buildRemoteFollowPathGeoJson(
+                        dragPathCoords,
+                        minDrawMeters,
+                        roverCoord,
+                      )
+                    : buildRemoteFollowTetherGeoJson(
+                        roverCoord,
+                        dragFollowCoord,
+                      );
                 return tether ? (
                   <NativeRemoteFollowTetherLayer
                     sourceId="remote-follow-tether"
@@ -900,18 +920,23 @@ const FieldMapHostBase: React.FC = () => {
                   };
                   setDragAnchorCoord([startCoord.longitude, startCoord.latitude]);
                   setDragFollowCoord(startCoord);
+                  setDragPathCoords([startCoord]);
                   remoteFollowHandlersRef?.current?.onDragStart?.(startCoord);
                 }}
                 onDrag={(payload: any) => {
                   const nextCoord = extractPointAnnotationCoord(payload);
                   if (nextCoord) {
                     setDragFollowCoord(nextCoord);
+                    setDragPathCoords((prev) =>
+                      appendPolylineSample(prev, nextCoord),
+                    );
                     remoteFollowHandlersRef?.current?.onDragMove?.(nextCoord);
                   }
                 }}
                 onDragEnd={() => {
                   setDragFollowCoord(null);
                   setDragAnchorCoord(null);
+                  setDragPathCoords([]);
                   remoteFollowHandlersRef?.current?.onDragEnd?.();
                 }}
               >
@@ -1003,6 +1028,42 @@ const FieldMapHostBase: React.FC = () => {
         }
         onClose={() => setIsOrbitOpen(false)}
       />
+
+      {remoteFollowEnabled && (!isActivityScreenOpen || dragPathCoords.length > 0) && (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.dragFollowHudPill,
+            !isActivityScreenOpen && styles.dragFollowHudPillHomeOffset,
+            dragPathCoords.length === 0
+              ? styles.dragFollowHudPillReady
+              : dragThresholdMet
+                ? styles.dragFollowHudPillActive
+                : styles.dragFollowHudPillDrawing,
+          ]}
+        >
+          <View
+            style={[
+              styles.dragFollowHudDot,
+              {
+                backgroundColor:
+                  dragPathCoords.length === 0
+                    ? "#38BDF8"
+                    : dragThresholdMet
+                      ? "#10B981"
+                      : "#F59E0B",
+              },
+            ]}
+          />
+          <Text style={styles.dragFollowHudText}>
+            {dragPathCoords.length === 0
+              ? `REMOTE ON · Drag rover icon ≥ ${minDrawMeters.toFixed(1)} m to drive · Lift to STOP`
+              : dragThresholdMet
+                ? `HOLDING (${dragDrawnMeters.toFixed(1)} m) · Following line · Lift to STOP`
+                : `Draw ${dragDrawnMeters.toFixed(1)} / ${minDrawMeters.toFixed(1)} m to start`}
+          </Text>
+        </View>
+      )}
 
       <OfflineMapStatusBadge />
 
@@ -1151,6 +1212,42 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(56, 189, 248, 0.16)",
     alignItems: "center",
     justifyContent: "center",
+  },
+  dragFollowHudPill: {
+    position: "absolute",
+    top: 76,
+    left: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+    backgroundColor: "rgba(15, 23, 42, 0.92)",
+    borderWidth: 1.5,
+    zIndex: 32,
+  },
+  dragFollowHudPillHomeOffset: {
+    top: 118,
+  },
+  dragFollowHudPillReady: {
+    borderColor: "#38BDF8",
+  },
+  dragFollowHudPillDrawing: {
+    borderColor: "#F59E0B",
+  },
+  dragFollowHudPillActive: {
+    borderColor: "#10B981",
+  },
+  dragFollowHudDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  dragFollowHudText: {
+    color: "#F8FAFC",
+    fontSize: 12,
+    fontWeight: "700",
   },
 });
 

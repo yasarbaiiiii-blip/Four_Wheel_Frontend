@@ -370,6 +370,8 @@ export type MissionReportExportStatusMap = Record<
     position_error_cm?: number;
     // RAW GNSS survey truth from accuracy.survey (exported Along/Cross/Overall).
     survey?: RawGnssSurveySnapshot | null;
+    retryCount?: number;
+    rcUsed?: boolean;
   }
 >;
 
@@ -402,6 +404,8 @@ export function projectCanonicalReportForExport(
     const baseSurvey = extractRawGnssSurvey(point.accuracy?.survey);
     const pointTiltExtras =
       point.tilt_used !== undefined ||
+      point.tilt_slope_deg !== undefined ||
+      point.tilt_motor_deg !== undefined ||
       point.before_tilt !== undefined ||
       point.after_tilt !== undefined
         ? {
@@ -419,6 +423,12 @@ export function projectCanonicalReportForExport(
         : baseSurvey
       : null;
 
+    const retryCount =
+      typeof point.retry_count === "number" && Number.isFinite(point.retry_count)
+        ? point.retry_count
+        : undefined;
+    const rcUsed = typeof point.rc_used === "boolean" ? point.rc_used : undefined;
+
     statusMap[sequence] = {
       reached: status === "completed" || status === "failed",
       marked: status === "completed",
@@ -427,6 +437,8 @@ export function projectCanonicalReportForExport(
       remark: buildRemark(point.accuracy),
       position_error_cm: positionErrorCm,
       survey,
+      ...(retryCount !== undefined ? { retryCount } : {}),
+      ...(rcUsed !== undefined ? { rcUsed } : {}),
     };
   }
 

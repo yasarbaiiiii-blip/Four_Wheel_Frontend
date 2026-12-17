@@ -29,6 +29,7 @@ import {
   type PointResultMap,
 } from "../utils/pointResultStore";
 import {
+  ActivityIndicator,
   AppState,
   Animated,
   Easing,
@@ -172,6 +173,7 @@ import {
   answerMarking,
   sendFailDecision,
   getMissionExtension,
+  captureWaypoint,
   type FailDecisionAction,
   type FailDecisionInfo,
   type MissionRuntimeState,
@@ -179,6 +181,12 @@ import {
   type CanonicalMissionReport,
   type RawGnssSurveySnapshot,
 } from "../services/missionApi";
+import {
+  formatLaserErrorMessage,
+  getSprayConfig,
+  turnLaserOff,
+  turnLaserOn,
+} from "../services/sprayConfigService";
 import * as FileSystem from "expo-file-system/legacy";
 import { buildMissionCsvFromWaypoints } from "../utils/missionCsv";
 import {
@@ -231,6 +239,8 @@ import { MissionToolsActionTrio } from "../components/missionreport/MissionTools
 import { MarkingQuestionBanner } from "../components/missionreport/MarkingQuestionBanner";
 import { FailedPointDialog } from "../components/missionreport/FailedPointDialog";
 import MissionReportExport from "../components/missionreport/MissionReportExport";
+import { FilenamePromptModal } from "../components/shared/FilenamePromptModal";
+import { normalizeExportFilename } from "../utils/filenameSanitize";
 
 import {
   projectBackendMissionReport,
@@ -3682,9 +3692,28 @@ export default function MissionReportScreen({
   );
 
   // Save the mission currently shown in the app (including any applied edits)
-  // as a CSV the rover can accept again.
+  // as a CSV the rover can accept again, prompting for the desired filename first.
   const exportInFlightRef = useRef(false);
-  const handleExportMissionFile = async (): Promise<void> => {
+  const [showCsvFilenameModal, setShowCsvFilenameModal] = useState(false);
+  const [csvFilenameInitial, setCsvFilenameInitial] = useState("mission");
+
+  const handleExportMissionFile = (): void => {
+    if (waypoints.length === 0) {
+      showNotification("error", "Nothing to export", "Upload a mission first.");
+      return;
+    }
+    if (exportInFlightRef.current) return;
+    const stamp = new Date()
+      .toISOString()
+      .replace(/[-:]/g, "")
+      .replace("T", "-")
+      .slice(0, 15);
+    setCsvFilenameInitial(`mission-${stamp}`);
+    setShowCsvFilenameModal(true);
+  };
+
+  const executeExportMissionCsv = async (chosenName: string): Promise<void> => {
+    setShowCsvFilenameModal(false);
     if (waypoints.length === 0) {
       showNotification("error", "Nothing to export", "Upload a mission first.");
       return;
@@ -3698,12 +3727,7 @@ export default function MissionReportScreen({
       const cacheDirectory = FileSystem.cacheDirectory;
       if (!cacheDirectory) throw new Error("Temporary storage is unavailable.");
 
-      const stamp = new Date()
-        .toISOString()
-        .replace(/[-:]/g, "")
-        .replace("T", "-")
-        .slice(0, 15);
-      const filename = `mission-${stamp}.csv`;
+      const filename = normalizeExportFilename(chosenName, "csv", "mission");
       temporaryFileUri = `${cacheDirectory}${filename}`;
 
       await FileSystem.writeAsStringAsync(temporaryFileUri, csv, {
@@ -4041,21 +4065,65 @@ export default function MissionReportScreen({
     if (!response?.success || response.available !== true || !response.report) {
       return null;
     }
-    const mission = (response.report as { mission?: unknown }).mission as
+    const report = response.report;
+    const mission = (report as { mission?: unknown }).mission as
       | { started_at?: unknown; completed_at?: unknown }
       | undefined;
-    const text = (value: unknown) =>
+    const textVal = (value: unknown) =>
       typeof value === "string" && value.trim() !== "" ? value : null;
+    const boolVal = (value: unknown) =>
+      typeof value === "boolean" ? value : null;
+    const numVal = (value: unknown) =>
+      typeof value === "number" && Number.isFinite(value) ? value : null;
+    const ptRetries = Array.isArray(report.points)
+      ? report.points.reduce(
+          (sum, pt) =>
+            sum +
+            (typeof pt.retry_count === "number" && Number.isFinite(pt.retry_count)
+              ? pt.retry_count
+              : 0),
+          0,
+        )
+      : 0;
+    const ptRcCount = Array.isArray(report.points)
+      ? report.points.filter((pt) => pt.rc_used === true).length
+      : 0;
+    const rcUsedCount = numVal(report.rc_used_count) ?? ptRcCount;
     return {
-      startedAt: text(mission?.started_at),
-      finishedAt: text(mission?.completed_at),
-      missionTimeSec:
-        typeof response.report.mission_time_s === "number" &&
-        Number.isFinite(response.report.mission_time_s)
-          ? response.report.mission_time_s
-          : null,
+      missionId:
+        textVal(report.mission_id) ??
+        textVal(report.mission_run_id) ??
+        textVal(backendMission?.mission_id),
+      startedAt: textVal(mission?.started_at),
+      finishedAt: textVal(mission?.completed_at),
+      runEnd:
+        textVal(report.run_end) ??
+        textVal((report as { termination?: unknown }).termination) ??
+        textVal(backendMission?.run_end),
+      statement: textVal(report.statement),
+      missionTimeSec: numVal(report.mission_time_s),
+      retryEnabled:
+        boolVal(report.retry_enabled) ??
+        boolVal(backendMission?.retry_enabled),
+      retryCount: numVal(report.retry_count) ?? ptRetries,
+      slopeTiltEnabled:
+        boolVal(report.slope_tilt_enabled) ??
+        boolVal(backendMission?.slope_tilt_enabled),
+      alongTiltEnabled:
+        boolVal(report.along_tilt_enabled) ??
+        boolVal(backendMission?.along_tilt_enabled),
+      pauseCount: numVal(report.pause_count),
+      pauseReasons: Array.isArray(report.pause_reasons)
+        ? report.pause_reasons.filter(
+            (r): r is string => typeof r === "string" && r.trim().length > 0,
+          )
+        : null,
+      rcUsed:
+        boolVal(report.rc_used) ??
+        (rcUsedCount > 0 ? true : backendMission?.remote_state === "ON" ? true : false),
+      rcUsedCount,
     };
-  }, [getReportForExport]);
+  }, [backendMission, getReportForExport]);
 
   // Handle export completion - prompt user to clear logs or keep for review
   const handleExportComplete = () => {
@@ -5536,6 +5604,14 @@ export default function MissionReportScreen({
     [setBackendMission],
   );
 
+  const getLiveRoverCoord = useCallback(() => {
+    const rp = liveStore.getSnapshot().roverPosition;
+    if (!rp || typeof rp.lat !== "number" || typeof rp.lng !== "number") {
+      return null;
+    }
+    return { latitude: rp.lat, longitude: rp.lng };
+  }, [liveStore]);
+
   const remoteDrive = useRemoteDrive({
     socket,
     socketConnected:
@@ -5549,6 +5625,7 @@ export default function MissionReportScreen({
     askingFailDecision,
     stopLatched: backendMission?.emergency_stop === true,
     offlinePreview: offlineRemotePreview,
+    getRoverPosition: getLiveRoverCoord,
     onMissionUpdate: handleRemoteMissionUpdate,
     onError: handleRemoteError,
   });
@@ -5562,10 +5639,16 @@ export default function MissionReportScreen({
     setRemoteFollowState({
       enabled: isVisible && remoteDrive.isRemoteOn,
       isFollowing: remoteDrive.isFollowingIcon,
+      drawnMeters: remoteDrive.followDrawnMeters,
+      minDrawMeters: remoteDrive.followMinDrawMeters,
+      thresholdMet: remoteDrive.isFollowThresholdMet,
     });
   }, [
     isVisible,
     remoteDrive.endIconFollow,
+    remoteDrive.followDrawnMeters,
+    remoteDrive.followMinDrawMeters,
+    remoteDrive.isFollowThresholdMet,
     remoteDrive.isFollowingIcon,
     remoteDrive.isRemoteOn,
     remoteDrive.startIconFollow,
@@ -5737,6 +5820,50 @@ export default function MissionReportScreen({
           }}
           onRemoteStickCommand={remoteDrive.updateStickCommand}
           onRemoteStickRelease={remoteDrive.releaseStick}
+          onCapturePoint={async () => {
+            if (isOfflineMode()) {
+              return {
+                success: false,
+                message: "Capture is unavailable in offline preview.",
+              };
+            }
+            const res = await captureWaypoint();
+            if (res.mission) {
+              setBackendMission(res.mission, { fresh: true });
+            }
+            if (res.success && res.point) {
+              const p = res.point;
+              const nextWaypoints: Waypoint[] = [
+                ...displayData.waypoints,
+                {
+                  sn: displayData.waypoints.length + 1,
+                  block: "",
+                  row: "",
+                  pile: "",
+                  lat: p.lat,
+                  lon: p.lon,
+                  alt: typeof p.altitude_msl_m === "number" ? p.altitude_msl_m : 0,
+                  status: "Pending",
+                  time: "",
+                  remark: "",
+                },
+              ];
+              setMissionWaypoints(nextWaypoints);
+              setIsMissionActive(false);
+              await Promise.all([refreshBackendMission(), refreshNow()]);
+              return {
+                success: true,
+                message: res.message ?? `${p.point_id} added.`,
+                laserOn: res.laser?.on === true,
+                laserMessage: res.laser?.message,
+                waypoints: nextWaypoints,
+              };
+            }
+            return {
+              success: false,
+              message: res.message || res.error || "Could not capture waypoint.",
+            };
+          }}
       />
 
       <Toast
@@ -5854,6 +5981,19 @@ export default function MissionReportScreen({
         onExportComplete={handleExportComplete}
         fetchExportData={fetchCanonicalExportData}
         fetchExportTiming={fetchCanonicalExportTiming}
+      />
+
+      {/* Custom Filename Prompt for Mission CSV Export */}
+      <FilenamePromptModal
+        visible={showCsvFilenameModal}
+        title="Export Mission File"
+        formatLabel="Format: Mission CSV (.csv)"
+        initialFilename={csvFilenameInitial}
+        confirmLabel="Export CSV"
+        onConfirm={(chosen) => {
+          void executeExportMissionCsv(chosen);
+        }}
+        onCancel={() => setShowCsvFilenameModal(false)}
       />
 
       {/* Clear Logs After Export Dialog */}
@@ -6137,6 +6277,13 @@ interface MissionActivityExperienceProps {
   onDisableRemote?: () => void;
   onRemoteStickCommand?: (forward: number, turn: number) => void;
   onRemoteStickRelease?: () => void;
+  onCapturePoint?: () => Promise<{
+    success: boolean;
+    message?: string;
+    laserOn?: boolean;
+    laserMessage?: string;
+    waypoints?: Waypoint[];
+  }>;
 }
 
 // UI preview only. These points are never written to mission state, shown on
@@ -6335,6 +6482,7 @@ function MissionActivityExperience({
   onDisableRemote,
   onRemoteStickCommand,
   onRemoteStickRelease,
+  onCapturePoint,
 }: MissionActivityExperienceProps) {
   const telemetry = useLiveTelemetrySelector(selectCommandTelemetry, shallowEqual);
   const { width: viewportWidth } = useWindowDimensions();
@@ -6357,6 +6505,113 @@ function MissionActivityExperience({
   selectedMoveIndexRef.current = selectedMoveIndex;
   const [isDeleteSelectMode, setIsDeleteSelectMode] = useState(false);
   const [selectedDeleteIndices, setSelectedDeleteIndices] = useState<number[]>([]);
+  const [isLaserMenuOpen, setIsLaserMenuOpen] = useState(false);
+  const [isCapturingPoint, setIsCapturingPoint] = useState(false);
+  const [isManualLaserOn, setIsManualLaserOn] = useState(false);
+  const [isLaserToggleBusy, setIsLaserToggleBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isPointsExpanded) {
+      setIsLaserMenuOpen(false);
+      return;
+    }
+    let cancelled = false;
+    getSprayConfig()
+      .then((res) => {
+        if (!cancelled && res?.config) {
+          setIsManualLaserOn(res.config.laser_manual_on === true);
+        }
+      })
+      .catch(() => {
+        // Ignore transient status read failures when opening the editor
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPointsExpanded]);
+
+  const handleCapturePointPress = useCallback(async () => {
+    if (isCapturingPoint) return;
+    if (isMissionActive) {
+      onNotify?.("info", "Capture Unavailable", "Stop the mission before capturing a waypoint.");
+      return;
+    }
+    if (editHistory.draft !== null && !sameMissionRoute(editHistory.draft, waypoints)) {
+      onNotify?.(
+        "info",
+        "Unsaved Point Edits",
+        "Apply or discard your unsaved point edits before capturing a waypoint.",
+      );
+      return;
+    }
+    if (!onCapturePoint) return;
+
+    setIsCapturingPoint(true);
+    try {
+      const result = await onCapturePoint();
+      if (result.success) {
+        if (Array.isArray(result.waypoints)) {
+          const synced = result.waypoints.map((wp) => ({ ...wp }));
+          draftRef.current = synced;
+          editHistory.begin(synced);
+        }
+        if (typeof result.laserOn === "boolean") {
+          setIsManualLaserOn(result.laserOn);
+        }
+        onNotify?.(
+          "success",
+          "Waypoint Captured",
+          result.laserOn
+            ? `${result.message ?? "Point added."} Laser is ON — tap Laser OFF when done.`
+            : result.laserMessage
+              ? `${result.message ?? "Point added."} (${result.laserMessage})`
+              : (result.message ?? "Waypoint added to mission."),
+        );
+      } else {
+        onNotify?.(
+          "error",
+          "Not Captured",
+          result.message ?? "Could not capture waypoint.",
+        );
+      }
+    } catch (error) {
+      onNotify?.(
+        "error",
+        "Capture Failed",
+        error instanceof Error ? error.message : "Could not capture waypoint.",
+      );
+    } finally {
+      setIsCapturingPoint(false);
+    }
+  }, [editHistory, isCapturingPoint, isMissionActive, onCapturePoint, onNotify, waypoints]);
+
+  const handleToggleManualLaser = useCallback(async () => {
+    if (isLaserToggleBusy) return;
+    setIsLaserToggleBusy(true);
+    try {
+      if (isManualLaserOn) {
+        const res = await turnLaserOff();
+        if (res.success) {
+          setIsManualLaserOn(false);
+          onNotify?.("info", "Laser OFF", "Ground laser switched off.");
+        } else {
+          onNotify?.("error", "Laser OFF Failed", res.message ?? "Could not turn laser off.");
+        }
+      } else {
+        const res = await turnLaserOn();
+        if (res.success) {
+          setIsManualLaserOn(true);
+          onNotify?.("success", "Laser ON", "Ground laser switched on.");
+        } else {
+          onNotify?.("error", "Laser ON Failed", res.message ?? "Could not turn laser on.");
+        }
+      }
+    } catch (error) {
+      onNotify?.("error", "Laser Refused", formatLaserErrorMessage(error));
+    } finally {
+      setIsLaserToggleBusy(false);
+    }
+  }, [isLaserToggleBusy, isManualLaserOn, onNotify]);
 
   useEffect(() => {
     onDraftChange?.(editHistory.draft);
@@ -6372,6 +6627,21 @@ function MissionActivityExperience({
       isDraggingPointRef.current = false;
     }
   }, [isEditingPoints]);
+
+  // Guard: engaging REMOTE on Home or Progress immediately clears waypoint
+  // edit/move interactions so rover-icon drag never conflicts with point editing.
+  useEffect(() => {
+    if (remoteOn) {
+      setIsAddPointMode(false);
+      setIsMovePointMode(false);
+      setIsDeleteSelectMode(false);
+      setSelectedDeleteIndices([]);
+      setSelectedMoveIndex(null);
+      setDragPreviewWaypoints(null);
+      setIsDraggingPoint(false);
+      isDraggingPointRef.current = false;
+    }
+  }, [remoteOn]);
 
   useEffect(() => {
     onMoveModeChange?.({
@@ -7335,16 +7605,8 @@ function MissionActivityExperience({
     wasMissionActiveRef.current = isMissionActive;
   }, [isMissionActive, isProgressVisible, isDemoPoints, openProgressScreen]);
 
-  // Bring the operations deck open automatically when remote drive engages
-  // so both the Precision Gimbal Joystick and top-bar E-STOP stay visible.
-  const wasRemoteOnRef = useRef(remoteOn);
-  useEffect(() => {
-    if (remoteOn && !wasRemoteOnRef.current && !isProgressVisible) {
-      openProgressScreen();
-    }
-    wasRemoteOnRef.current = remoteOn;
-  }, [remoteOn, isProgressVisible, openProgressScreen]);
-
+  // Keep the operator on whichever screen they are using (Home or Progress)
+  // when Remote engages, so drag-to-drive and Mission Points work directly on Home.
   return (
     <View style={fieldExperienceStyles.host} pointerEvents="box-none">
       <Animated.View style={[StyleSheet.absoluteFill, { opacity: homeOpacity, transform: [{ scale: homeScale }] }]} pointerEvents={isProgressVisible ? "none" : "box-none"}>
@@ -7358,7 +7620,62 @@ function MissionActivityExperience({
           <View style={[fieldExperienceStyles.homeStatusBlock, telemetry.satellites != null && telemetry.satellites >= 8 ? (isLightHeader ? fieldExperienceStyles.homeWatchBadgeGood : fieldExperienceStyles.homeWatchBadgeGoodDark) : (isLightHeader ? fieldExperienceStyles.homeWatchBadgeAlert : fieldExperienceStyles.homeWatchBadgeAlertDark)]}><View style={[fieldExperienceStyles.homeStatusIconCircle, telemetry.satellites != null && telemetry.satellites >= 8 ? fieldExperienceStyles.homeStatusIconGood : fieldExperienceStyles.homeStatusIconAlert]}><MaterialCommunityIcons name="satellite-variant" size={17} color="#FFFFFF" /></View><View><View style={fieldExperienceStyles.homeStatusHeading}><View style={[fieldExperienceStyles.homeStatusDot, { backgroundColor: telemetry.satellites != null && telemetry.satellites >= 8 ? "#16B980" : "#F97316" }]} /><Text style={[fieldExperienceStyles.homeStatusLabelText, !isLightHeader && fieldExperienceStyles.homeStatusLabelTextDark]}>SATELLITES</Text></View><Text style={[fieldExperienceStyles.homeStatusValue, telemetry.satellites != null && telemetry.satellites >= 8 ? (isLightHeader ? fieldExperienceStyles.homeStatusValueGood : fieldExperienceStyles.homeStatusValueGoodDark) : (isLightHeader ? fieldExperienceStyles.homeStatusValueAlert : fieldExperienceStyles.homeStatusValueAlertDark)]}>{telemetry.satellites == null ? "—" : `${telemetry.satellites} used`}</Text></View></View>
           <View style={[fieldExperienceStyles.homeStatusBlock, isMissionActive ? (isLightHeader ? fieldExperienceStyles.homeWatchBadgeGood : fieldExperienceStyles.homeWatchBadgeGoodDark) : (isLightHeader ? fieldExperienceStyles.homeWatchBadgeInfo : fieldExperienceStyles.homeWatchBadgeInfoDark)]}><View style={[fieldExperienceStyles.homeStatusIconCircle, isMissionActive ? fieldExperienceStyles.homeStatusIconGood : fieldExperienceStyles.homeStatusIconInfo]}><MaterialCommunityIcons name="robot-industrial" size={17} color="#FFFFFF" /></View><View><View style={fieldExperienceStyles.homeStatusHeading}><View style={[fieldExperienceStyles.homeStatusDot, { backgroundColor: isMissionActive ? "#16B980" : "#1475EE" }]} /><Text style={[fieldExperienceStyles.homeStatusLabelText, !isLightHeader && fieldExperienceStyles.homeStatusLabelTextDark]}>MODE</Text></View><Text style={[fieldExperienceStyles.homeStatusValue, isMissionActive ? (isLightHeader ? fieldExperienceStyles.homeStatusValueGood : fieldExperienceStyles.homeStatusValueGoodDark) : (isLightHeader ? fieldExperienceStyles.homeStatusValueInfo : fieldExperienceStyles.homeStatusValueInfoDark)]} numberOfLines={1}>{String(telemetry.mode)}</Text></View></View>
         </View>
-        <View style={[fieldExperienceStyles.homeControls, !isLightHeader && fieldExperienceStyles.homeControlsDark]}><EstopControls variant="mission" stopLatched={stopLatched} onStopRecorded={onEmergencyStopRecorded} /><TouchableOpacity style={[fieldExperienceStyles.homeControl, fieldExperienceStyles.homeThemeButton, !isLightHeader && fieldExperienceStyles.homeThemeButtonDark]} onPress={() => setIsLightHeader((value) => !value)} accessibilityRole="button" accessibilityLabel="Toggle light and dark top bar"><MaterialCommunityIcons name={isLightHeader ? "weather-night" : "white-balance-sunny"} size={19} color="#FFFFFF" /><Text style={fieldExperienceStyles.homeControlLabel}>THEME</Text></TouchableOpacity><TouchableOpacity style={[fieldExperienceStyles.homeControl, fieldExperienceStyles.homeSettingsButton, !isLightHeader && fieldExperienceStyles.homeControlDark]} onPress={() => setShowSettings(true)} accessibilityRole="button" accessibilityLabel="Open settings"><MaterialCommunityIcons name="tune-variant" size={19} color={isLightHeader ? "#173563" : "#F8FAFC"} /><Text style={[fieldExperienceStyles.homeSettingsLabel, !isLightHeader && fieldExperienceStyles.homeSettingsLabelDark]}>SETTINGS</Text></TouchableOpacity></View>
+        <View style={[fieldExperienceStyles.homeControls, !isLightHeader && fieldExperienceStyles.homeControlsDark]}>
+          {remoteVisible && (
+            <TouchableOpacity
+              style={[
+                fieldExperienceStyles.homeControl,
+                remoteOn
+                  ? fieldExperienceStyles.homeRemoteButtonOn
+                  : fieldExperienceStyles.homeRemoteButton,
+                (remoteState === "ARMING" || remoteState === "DISARMING") &&
+                  fieldExperienceStyles.homeRemoteButtonBusy,
+                !remoteCanEnable &&
+                  !remoteOn &&
+                  remoteState !== "ARMING" &&
+                  remoteState !== "DISARMING" &&
+                  fieldExperienceStyles.disabled,
+              ]}
+              onPress={() => {
+                if (!remoteCanEnable && !remoteOn && remoteBlockedReason) {
+                  onNotify?.("info", "Remote Unavailable", remoteBlockedReason);
+                  return;
+                }
+                onToggleRemote?.();
+              }}
+              disabled={
+                !onToggleRemote ||
+                remotePending ||
+                remoteState === "ARMING" ||
+                remoteState === "DISARMING"
+              }
+              accessibilityRole="switch"
+              accessibilityLabel="Toggle remote drag to drive"
+              accessibilityState={{ checked: remoteOn }}
+            >
+              <MaterialCommunityIcons
+                name="gamepad-variant-outline"
+                size={18}
+                color={remoteOn ? "#10B981" : isLightHeader ? "#173563" : "#F8FAFC"}
+              />
+              <Text
+                style={[
+                  fieldExperienceStyles.homeRemoteLabel,
+                  remoteOn && fieldExperienceStyles.homeRemoteLabelOn,
+                  !isLightHeader && !remoteOn && fieldExperienceStyles.homeSettingsLabelDark,
+                ]}
+              >
+                {remoteState === "ARMING"
+                  ? "ARMING"
+                  : remoteState === "DISARMING"
+                    ? "CLOSING"
+                    : remoteOn
+                      ? "REMOTE ON"
+                      : "REMOTE"}
+              </Text>
+            </TouchableOpacity>
+          )}
+          <EstopControls variant="mission" stopLatched={stopLatched} onStopRecorded={onEmergencyStopRecorded} /><TouchableOpacity style={[fieldExperienceStyles.homeControl, fieldExperienceStyles.homeThemeButton, !isLightHeader && fieldExperienceStyles.homeThemeButtonDark]} onPress={() => setIsLightHeader((value) => !value)} accessibilityRole="button" accessibilityLabel="Toggle light and dark top bar"><MaterialCommunityIcons name={isLightHeader ? "weather-night" : "white-balance-sunny"} size={19} color="#FFFFFF" /><Text style={fieldExperienceStyles.homeControlLabel}>THEME</Text></TouchableOpacity><TouchableOpacity style={[fieldExperienceStyles.homeControl, fieldExperienceStyles.homeSettingsButton, !isLightHeader && fieldExperienceStyles.homeControlDark]} onPress={() => setShowSettings(true)} accessibilityRole="button" accessibilityLabel="Open settings"><MaterialCommunityIcons name="tune-variant" size={19} color={isLightHeader ? "#173563" : "#F8FAFC"} /><Text style={[fieldExperienceStyles.homeSettingsLabel, !isLightHeader && fieldExperienceStyles.homeSettingsLabelDark]}>SETTINGS</Text></TouchableOpacity></View>
       </View>
       {/* Compact Modern Heading HUD Pill (Compass Dial + Degree + Cardinal Badge) */}
       <View
@@ -8335,6 +8652,37 @@ function MissionActivityExperience({
                 </Text>
               </TouchableOpacity>
 
+              {/* 2a. Laser (Capture Point + Laser ON/OFF submenu) */}
+              <TouchableOpacity
+                style={[
+                  fieldExperienceStyles.verticalRailBtn,
+                  isLaserMenuOpen
+                    ? fieldExperienceStyles.verticalRailBtnLaserOpen
+                    : fieldExperienceStyles.verticalRailBtnLaser,
+                ]}
+                onPress={() => setIsLaserMenuOpen((prev) => !prev)}
+                disabled={isApplyingEdit}
+                accessibilityRole="button"
+                accessibilityLabel="Laser and waypoint capture controls"
+                accessibilityState={{ expanded: isLaserMenuOpen }}
+              >
+                <MaterialCommunityIcons
+                  name="laser-pointer"
+                  size={20}
+                  color={isLaserMenuOpen ? "#FFFFFF" : "#1475EE"}
+                />
+                <Text
+                  style={[
+                    fieldExperienceStyles.verticalRailBtnText,
+                    isLaserMenuOpen
+                      ? fieldExperienceStyles.verticalRailBtnTextLaserOpen
+                      : { color: "#1475EE" },
+                  ]}
+                >
+                  Laser
+                </Text>
+              </TouchableOpacity>
+
               {/* 2b. Move */}
               <TouchableOpacity
                 style={[
@@ -8480,6 +8828,89 @@ function MissionActivityExperience({
 
             {/* Right: Full-Height Points List */}
             <View style={fieldExperienceStyles.fullHeightPointsListWrap}>
+              {isLaserMenuOpen && (
+                <View style={fieldExperienceStyles.laserMenuPopover}>
+                  <View style={fieldExperienceStyles.laserMenuHeader}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <MaterialCommunityIcons name="laser-pointer" size={16} color="#1475EE" />
+                      <Text style={fieldExperienceStyles.laserMenuTitle}>Laser &amp; Capture</Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => setIsLaserMenuOpen(false)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Close laser controls"
+                      style={{ padding: 2 }}
+                    >
+                      <MaterialCommunityIcons name="close" size={16} color="#64748B" />
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={fieldExperienceStyles.laserMenuButtonsRow}>
+                    <TouchableOpacity
+                      style={[
+                        fieldExperienceStyles.laserMenuActionBtn,
+                        fieldExperienceStyles.laserMenuCaptureBtn,
+                        (isCapturingPoint || isMissionActive) && fieldExperienceStyles.disabled,
+                      ]}
+                      onPress={() => {
+                        void handleCapturePointPress();
+                      }}
+                      disabled={isCapturingPoint || isMissionActive}
+                      activeOpacity={0.82}
+                      accessibilityRole="button"
+                      accessibilityLabel="Capture rover position as waypoint"
+                    >
+                      {isCapturingPoint ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <MaterialCommunityIcons name="crosshairs-gps" size={18} color="#FFFFFF" />
+                      )}
+                      <Text style={fieldExperienceStyles.laserMenuCaptureText}>
+                        {isCapturingPoint ? "Capturing…" : "Capture"}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        fieldExperienceStyles.laserMenuActionBtn,
+                        isManualLaserOn
+                          ? fieldExperienceStyles.laserMenuLaserOnBtn
+                          : fieldExperienceStyles.laserMenuLaserOffBtn,
+                        isLaserToggleBusy && fieldExperienceStyles.disabled,
+                      ]}
+                      onPress={() => {
+                        void handleToggleManualLaser();
+                      }}
+                      disabled={isLaserToggleBusy}
+                      activeOpacity={0.82}
+                      accessibilityRole="switch"
+                      accessibilityLabel={isManualLaserOn ? "Turn laser off" : "Turn laser on"}
+                      accessibilityState={{ checked: isManualLaserOn }}
+                    >
+                      {isLaserToggleBusy ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={isManualLaserOn ? "#FFFFFF" : "#173563"}
+                        />
+                      ) : (
+                        <MaterialCommunityIcons
+                          name="laser-pointer"
+                          size={18}
+                          color={isManualLaserOn ? "#FFFFFF" : "#173563"}
+                        />
+                      )}
+                      <Text
+                        style={[
+                          fieldExperienceStyles.laserMenuLaserText,
+                          isManualLaserOn && fieldExperienceStyles.laserMenuLaserOnText,
+                        ]}
+                      >
+                        {isManualLaserOn ? "Laser OFF" : "Laser ON"}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )}
               {/* Delete Mode Selection Banner */}
               {isDeleteSelectMode && (
                 <View style={fieldExperienceStyles.deleteSelectBanner}>
@@ -8741,6 +9172,11 @@ const fieldExperienceStyles = StyleSheet.create({
   homeSignalIconLink: { backgroundColor: "#E7F8F0" }, homeSignalIconRtk: { backgroundColor: "#EAF3FF" }, homeSignalIconBattery: { backgroundColor: "#EAF3FF" }, homeSignalIconSatellite: { backgroundColor: "#EAF3FF" }, homeSignalIconMode: { backgroundColor: "#EAF3FF" },
   homeSignalLink: { borderLeftWidth: 3, borderLeftColor: "#16B980" }, homeSignalRtk: { borderLeftWidth: 3, borderLeftColor: "#1475EE" }, homeSignalBattery: { borderLeftWidth: 3, borderLeftColor: "#3B82F6" }, homeSignalSatellite: { borderLeftWidth: 3, borderLeftColor: "#0D8DB5" }, homeSignalMode: { borderLeftWidth: 3, borderLeftColor: "#7956D9" },
   homeHeader: { position: "absolute", top: 0, left: 0, right: 0, height: 64, backgroundColor: "rgba(250,252,255,0.99)", flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 18, borderBottomWidth: 1, borderBottomColor: "#D9E3F0", zIndex: 23, shadowColor: "#10244B", shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.1, shadowRadius: 10, elevation: 6 }, homeHeaderDark: { backgroundColor: "#10244B", borderBottomColor: "#29446F" }, homeBrand: { flexDirection: "row", alignItems: "center", gap: 10, minWidth: 182 }, homeBrandIcon: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "#1475EE", shadowColor: "#1475EE", shadowOpacity: 0.25, shadowRadius: 8, elevation: 4 }, homeBrandTitle: { color: "#10244B", fontSize: 19, fontWeight: "900", letterSpacing: -0.45 }, homeBrandTitleDark: { color: "#F8FAFC" }, homeSignals: { flexDirection: "row", alignItems: "center", gap: 8, marginLeft: 18, padding: 4, borderRadius: 15, backgroundColor: "#EDF3FB", borderWidth: 1, borderColor: "#E1EAF5" }, homeSignalsDark: { backgroundColor: "#0C1C3B", borderColor: "#29446F" }, homeSignal: { minWidth: 76, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingVertical: 7, borderRadius: 10, backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "#E1EAF5" }, homeSignalDark: { backgroundColor: "#173563", borderColor: "#29446F" }, homeSignalTitle: { color: "#486384", fontSize: 9, fontWeight: "900", letterSpacing: 0.35, textTransform: "uppercase" }, homeSignalTitleDark: { color: "#D8E6FA" }, homeSignalSub: { color: "#122750", fontSize: 10, fontWeight: "800", marginTop: 2, maxWidth: 64 }, homeSignalSubDark: { color: "#B6C6DF" }, homeDivider: { display: "none" }, homeDividerDark: { backgroundColor: "#36537B" }, homeControls: { flexDirection: "row", alignItems: "center", gap: 8, marginLeft: "auto", paddingLeft: 12, borderLeftWidth: 1, borderLeftColor: "#D9E3F0" }, homeControlsDark: { borderLeftColor: "#29446F" }, homeControl: { height: 38, borderRadius: 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 11, borderWidth: 1 }, homeThemeButton: { backgroundColor: "#1475EE", borderColor: "#1475EE", shadowColor: "#1475EE", shadowOpacity: 0.24, shadowRadius: 7, elevation: 3 }, homeThemeButtonDark: { backgroundColor: "#2A83F2", borderColor: "#4C9AF5" }, homeSettingsButton: { backgroundColor: "#F4F8FE", borderColor: "#D3E2FB" }, homeControlDark: { backgroundColor: "#173563", borderColor: "#29446F" }, homeControlLabel: { color: "#FFFFFF", fontSize: 9, fontWeight: "900", letterSpacing: 0.55 }, homeSettingsLabel: { color: "#173563", fontSize: 9, fontWeight: "900", letterSpacing: 0.45 }, homeSettingsLabelDark: { color: "#F8FAFC" },
+  homeRemoteButton: { backgroundColor: "#F4F8FE", borderColor: "#D3E2FB" },
+  homeRemoteButtonOn: { backgroundColor: "#ECFDF5", borderColor: "#10B981" },
+  homeRemoteButtonBusy: { backgroundColor: "#FFF7ED", borderColor: "#F59E0B" },
+  homeRemoteLabel: { color: "#173563", fontSize: 9, fontWeight: "900", letterSpacing: 0.45 },
+  homeRemoteLabelOn: { color: "#047857" },
   overview: { position: "absolute", top: 64, right: 0, bottom: 0, width: 410, padding: 16, overflow: "hidden", backgroundColor: "rgba(250,252,255,0.98)", borderLeftWidth: 1, borderLeftColor: "#D9E3F0", zIndex: 22 }, overviewContent: { padding: 18, paddingBottom: 34 },
   railHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }, eyebrow: { color: "#6681AD", fontSize: 10, letterSpacing: 1.2, fontWeight: "800" }, missionTitle: { color: "#10244B", fontSize: 30, lineHeight: 36, fontWeight: "800", marginTop: 2, maxWidth: 215 }, liveBadge: { flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "#E6F8F1", paddingHorizontal: 11, paddingVertical: 8, borderRadius: 20 }, dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#16B980" }, liveText: { color: "#1B5360", fontSize: 11, fontWeight: "800" },
   routeMeta: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 10, marginTop: 8, paddingBottom: 7 }, meta: { flexDirection: "row", alignItems: "center", gap: 4 }, metaText: { color: "#526B93", fontSize: 11, fontWeight: "700" },
@@ -8761,6 +9197,73 @@ const fieldExperienceStyles = StyleSheet.create({
   verticalRailBtn: { width: 64, height: 46, borderRadius: 10, backgroundColor: "#F1F5FB", borderWidth: 1, borderColor: "#DDE8F6", alignItems: "center", justifyContent: "center", gap: 2 },
   verticalRailBtnDisabled: { opacity: 0.4 },
   verticalRailBtnAdd: { backgroundColor: "#ECFDF5", borderColor: "#A7F3D0" },
+  verticalRailBtnLaser: { backgroundColor: "#EFF6FF", borderColor: "#BFDBFE" },
+  verticalRailBtnLaserOpen: { backgroundColor: "#1475EE", borderColor: "#1D4ED8" },
+  verticalRailBtnTextLaserOpen: { color: "#FFFFFF" },
+  laserMenuPopover: {
+    marginBottom: 10,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1.5,
+    borderColor: "#93C5FD",
+    shadowColor: "#10244B",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.12,
+    shadowRadius: 10,
+    elevation: 5,
+    gap: 8,
+  },
+  laserMenuHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  laserMenuTitle: {
+    color: "#10244B",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  laserMenuButtonsRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  laserMenuActionBtn: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+  },
+  laserMenuCaptureBtn: {
+    backgroundColor: "#1475EE",
+    borderColor: "#1D4ED8",
+  },
+  laserMenuCaptureText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  laserMenuLaserOffBtn: {
+    backgroundColor: "#F8FAFC",
+    borderColor: "#CBD5E1",
+  },
+  laserMenuLaserOnBtn: {
+    backgroundColor: "#F59E0B",
+    borderColor: "#D97706",
+  },
+  laserMenuLaserText: {
+    color: "#173563",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  laserMenuLaserOnText: {
+    color: "#FFFFFF",
+  },
   verticalRailBtnMove: { backgroundColor: "#FFFBEB", borderColor: "#FDE68A" },
   verticalRailBtnMoveActive: { backgroundColor: "#D97706", borderColor: "#B45309" },
   verticalRailBtnDelete: { backgroundColor: "#FEF2F2", borderColor: "#FECACA" },

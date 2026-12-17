@@ -21,8 +21,10 @@ import {
 } from './gnssAccuracyTier';
 import {
   REPORT_COLUMNS,
+  REPORT_TEMPLATE_OPTIONS,
   type ExportRow,
   type MissionReportModel,
+  type ReportTemplateId,
   type StatusTone,
 } from './exportHelpers';
 
@@ -176,10 +178,15 @@ function xmlEscape(value: string): string {
   );
 }
 
-const COLS = 'ABCDEFGHIJ';
-const LAST_COL = COLS.length; // 10
+const COLS = 'ABCDEFGHIJKLMNOPQRSTUVWX'.slice(0, REPORT_COLUMNS.length);
+const LAST_COL = REPORT_COLUMNS.length; // 23
 
-const colLetter = (col: number): string => COLS[col - 1];
+const colLetter = (col: number): string => {
+  if (col <= 26) return COLS[col - 1] ?? String.fromCharCode(64 + col);
+  const first = Math.floor((col - 1) / 26);
+  const second = ((col - 1) % 26) + 1;
+  return String.fromCharCode(64 + first) + String.fromCharCode(64 + second);
+};
 
 interface Cell {
   col: number;
@@ -290,7 +297,10 @@ class Sheet {
 
 // ── Workbook ─────────────────────────────────────────────────────────────────
 
-const WIDTHS = [6, 9, 9, 9, 14, 24, 19, 13, 14, 14];
+const WIDTHS = [
+  6, 9, 9, 9, 13, 18, 17, 13, 14, 14,
+  12, 12, 10, 18, 18, 18, 18, 18, 18, 14, 13, 10, 10,
+];
 
 export interface BuiltWorkbook {
   /** Base64 text of the .xlsx file, ready for FileSystem (Base64 encoding). */
@@ -301,11 +311,14 @@ export interface BuiltWorkbook {
 
 export async function buildMissionReportXlsx(
   model: MissionReportModel,
+  templateId: ReportTemplateId = 'classic',
 ): Promise<BuiltWorkbook> {
   const { rows, stats } = model;
   const styles = new Styles();
   const sheet = new Sheet();
   let r = 1;
+  const tplTitle =
+    REPORT_TEMPLATE_OPTIONS.find((t) => t.id === templateId)?.title ?? 'Classic / Present';
 
   // Title band
   const titleStyle = styles.get({ bold: true, size: 18, color: 'FFFFFF', fill: NAVY, h: 'left' });
@@ -313,14 +326,20 @@ export async function buildMissionReportXlsx(
   sheet.height(r, 34);
   r += 1;
   const subStyle = styles.get({ size: 10, color: 'D5E0F3', fill: NAVY, h: 'left' });
-  sheet.span(r, 1, LAST_COL, `Generated ${stats.generatedAt} · Mode: ${stats.mode}`, subStyle);
+  sheet.span(
+    r,
+    1,
+    LAST_COL,
+    `Generated ${stats.generatedAt} · Mode: ${stats.mode} · Mission: ${stats.missionId} · Template: ${tplTitle}`,
+    subStyle,
+  );
   sheet.height(r, 20);
   r += 2;
 
   // Section captions
   const capStyle = styles.get({ bold: true, size: 9, color: MUTE });
-  sheet.span(r, 1, 6, 'MISSION SUMMARY', capStyle);
-  sheet.span(r, 7, LAST_COL, 'GNSS ACCURACY', capStyle);
+  sheet.span(r, 1, 6, 'MISSION SUMMARY & RUN CONTROLS', capStyle);
+  sheet.span(r, 7, LAST_COL, 'GNSS ACCURACY & TILT', capStyle);
   sheet.height(r, 18);
   r += 1;
 
@@ -329,6 +348,9 @@ export async function buildMissionReportXlsx(
   const valueStyle = styles.get({ bold: true, size: 11, fill: SOFT, border: 'thin', borderColor: LINE });
   const hiLabel = styles.get({ bold: true, size: 10, color: BLUE, fill: BLUE_SOFT, border: 'thin', borderColor: LINE });
   const hiValue = styles.get({ bold: true, size: 13, color: BLUE, fill: BLUE_SOFT, border: 'thin', borderColor: LINE });
+
+  const retryStatus =
+    stats.retryEnabled === false ? 'OFF' : stats.retryEnabled === true ? 'ON' : stats.totalRetries > 0 ? 'ON' : 'OFF';
 
   const summary: Array<{ label: string; value: string | number; hi?: boolean }> = [
     { label: 'Started', value: stats.startedAt },
@@ -340,6 +362,10 @@ export async function buildMissionReportXlsx(
     { label: 'Errors', value: stats.errorPoints },
     { label: 'Pending', value: stats.pendingPoints },
     { label: 'Success rate', value: `${stats.successRate}%` },
+    { label: 'Pole Tilt', value: `${stats.tiltEnabled ? 'ON' : 'OFF'} (${stats.tiltModeLabel} · ${stats.tiltedPoints}/${stats.totalPoints})` },
+    { label: 'Auto Retry', value: `${retryStatus} (${stats.totalRetries} used)` },
+    { label: 'Pauses', value: `${stats.pauseCount} (${stats.pauseSummary})` },
+    { label: 'RC Used', value: stats.rcUsed ? `YES (${stats.rcUsedCount}×)` : 'NO' },
   ];
 
   const tiers: Array<{ label: string; value: string; fill: string; ink: string }> =
@@ -352,6 +378,33 @@ export async function buildMissionReportXlsx(
   tiers.push({
     label: 'Average GNSS accuracy',
     value: stats.averageMm === null ? '—' : `${stats.averageMm} mm`,
+    fill: SOFT,
+    ink: NAVY,
+  });
+  tiers.push({
+    label: 'Lowest / Highest overall error',
+    value:
+      stats.minOverallMm !== null && stats.maxOverallMm !== null
+        ? `${stats.minOverallMm.toFixed(1)} mm / ${stats.maxOverallMm.toFixed(1)} mm`
+        : '—',
+    fill: SOFT,
+    ink: NAVY,
+  });
+  tiers.push({
+    label: 'Mean |Along| / |Cross|',
+    value:
+      stats.avgAlongMm !== null && stats.avgCrossMm !== null
+        ? `${stats.avgAlongMm.toFixed(1)} mm / ${stats.avgCrossMm.toFixed(1)} mm`
+        : '—',
+    fill: SOFT,
+    ink: NAVY,
+  });
+  tiers.push({
+    label: 'Avg Before -> After Tilt',
+    value:
+      stats.avgBeforeTiltMm !== null && stats.avgAfterTiltMm !== null
+        ? `${stats.avgBeforeTiltMm.toFixed(1)} mm -> ${stats.avgAfterTiltMm.toFixed(1)} mm`
+        : '—',
     fill: SOFT,
     ink: NAVY,
   });
@@ -374,14 +427,14 @@ export async function buildMissionReportXlsx(
       sheet.span(
         r,
         7,
-        8,
+        9,
         right.label,
         styles.get({ size: 10, color: right.ink, fill: right.fill, border: 'thin', borderColor: 'FFFFFF' }),
       );
       sheet.span(
         r,
-        9,
-        LAST_COL,
+        10,
+        13,
         right.value,
         styles.get({ bold: true, size: 11, color: right.ink, fill: right.fill, border: 'thin', borderColor: 'FFFFFF' }),
       );
@@ -413,7 +466,7 @@ export async function buildMissionReportXlsx(
   const tableHeaderRow = r;
   const headStyle = (h: 'left' | 'right') =>
     styles.get({ bold: true, size: 9, color: MUTE, fill: SOFT, h, border: 'medium', borderColor: NAVY });
-  const rightCols = new Set([1, 7, 9, 10]);
+  const rightCols = new Set([1, 7, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
   REPORT_COLUMNS.forEach((name, i) => {
     sheet.put(r, i + 1, name.toUpperCase(), headStyle(rightCols.has(i + 1) ? 'right' : 'left'));
   });
@@ -421,6 +474,20 @@ export async function buildMissionReportXlsx(
   r += 1;
 
   const firstDataRow = r;
+  const optNumCell = (
+    rowNum: number,
+    colIdx: number,
+    val: number | null | undefined,
+    base: Omit<CellStyle, 'h' | 'numFmt'>,
+    fmt: string,
+  ) => {
+    if (val === null || val === undefined) {
+      sheet.put(rowNum, colIdx, '—', styles.get({ ...base, h: 'right', color: '9BAABD' }));
+    } else {
+      sheet.put(rowNum, colIdx, Number(val.toFixed(2)), styles.get({ ...base, h: 'right', numFmt: fmt }));
+    }
+  };
+
   rows.forEach((row: ExportRow, idx) => {
     const zebra = idx % 2 === 1 ? ZEBRA : undefined;
     const base = { size: 10, fill: zebra, border: 'thin' as const, borderColor: LINE };
@@ -445,6 +512,28 @@ export async function buildMissionReportXlsx(
     sheet.put(r, 8, row.rating ? row.rating.label : '—', ratingStyle);
     sheet.put(r, 9, row.latitude, styles.get({ ...base, h: 'right', numFmt: '0.0000000' }));
     sheet.put(r, 10, row.longitude, styles.get({ ...base, h: 'right', numFmt: '0.0000000' }));
+
+    optNumCell(r, 11, row.alongMm, base, '0.0" mm"');
+    optNumCell(r, 12, row.crossMm, base, '0.0" mm"');
+    sheet.put(r, 13, row.tiltUsed ? 'YES' : 'OFF', styles.get({ ...base }));
+    optNumCell(r, 14, row.beforeTilt?.overallMm, base, '0.0" mm"');
+    optNumCell(r, 15, row.beforeTilt?.alongMm, base, '0.0" mm"');
+    optNumCell(r, 16, row.beforeTilt?.crossMm, base, '0.0" mm"');
+    optNumCell(r, 17, row.afterTilt?.overallMm, base, '0.0" mm"');
+    optNumCell(r, 18, row.afterTilt?.alongMm, base, '0.0" mm"');
+    optNumCell(r, 19, row.afterTilt?.crossMm, base, '0.0" mm"');
+    optNumCell(r, 20, row.tiltSlopeDeg, base, '0.00');
+    optNumCell(r, 21, row.tiltMotorDeg, base, '0.00');
+    sheet.put(r, 22, row.retryCount, styles.get({ ...base, h: 'right' }));
+    sheet.put(
+      r,
+      23,
+      row.rcUsed ? 'YES' : 'NO',
+      row.rcUsed
+        ? styles.get({ ...base, bold: true, color: 'A82B24', fill: 'FCEAE8' })
+        : styles.get({ ...base }),
+    );
+
     sheet.height(r, 20);
     r += 1;
   });

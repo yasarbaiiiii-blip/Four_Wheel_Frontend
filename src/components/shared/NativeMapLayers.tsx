@@ -495,13 +495,15 @@ const REMOTE_FOLLOW_TETHER_STYLE: React.ComponentProps<typeof LineLayer>["style"
     "case",
     ["==", ["get", "out_of_range"], 1],
     "#EF4444",
-    "#38BDF8",
+    ["==", ["get", "threshold_met"], 0],
+    "#F59E0B",
+    "#10B981",
   ] as any,
-  lineWidth: 3.5,
+  lineWidth: 4,
   lineDasharray: [2.5, 2],
   lineCap: "round",
   lineJoin: "round",
-  lineOpacity: 0.92,
+  lineOpacity: 0.94,
 };
 
 export const NativeRemoteFollowTetherLayer = memo(function NativeRemoteFollowTetherLayer({

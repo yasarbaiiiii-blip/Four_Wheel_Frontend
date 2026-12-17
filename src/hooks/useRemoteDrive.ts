@@ -25,7 +25,11 @@ import {
 import { canEnableRemoteInMissionState } from "../utils/rppControlModeLabel";
 import {
   REMOTE_FOLLOW_INTERVAL_MS,
+  REMOTE_FOLLOW_MIN_DRAW_DISTANCE_M,
+  appendPolylineSample,
   isValidGeoCoord,
+  nextLineFollowTarget,
+  polylineLengthMeters,
   type GeoCoord,
 } from "../utils/remoteFollow";
 
@@ -53,6 +57,9 @@ export interface UseRemoteDriveOptions {
   askingFailDecision?: boolean;
   stopLatched: boolean;
   offlinePreview?: boolean;
+  roverPosition?: GeoCoord | null;
+  getRoverPosition?: () => GeoCoord | null;
+  minFollowDrawDistanceM?: number;
   onMissionUpdate?: (mission: MissionRuntimeState) => void;
   onError?: (title: string, message: string) => void;
 }
@@ -68,6 +75,10 @@ export interface UseRemoteDriveResult {
   activeCommand: RemoteDriveVector;
   isFollowingIcon: boolean;
   followTarget: GeoCoord | null;
+  followPath: GeoCoord[];
+  followDrawnMeters: number;
+  followMinDrawMeters: number;
+  isFollowThresholdMet: boolean;
   enableRemote: () => Promise<boolean>;
   disableRemote: () => Promise<boolean>;
   toggleRemote: (enabled: boolean) => Promise<boolean>;
@@ -129,9 +140,19 @@ export function useRemoteDrive({
   askingFailDecision = false,
   stopLatched,
   offlinePreview = false,
+  roverPosition = null,
+  getRoverPosition,
+  minFollowDrawDistanceM = REMOTE_FOLLOW_MIN_DRAW_DISTANCE_M,
   onMissionUpdate,
   onError,
 }: UseRemoteDriveOptions): UseRemoteDriveResult {
+  const followMinDrawMeters =
+    typeof minFollowDrawDistanceM === "number" &&
+    Number.isFinite(minFollowDrawDistanceM) &&
+    minFollowDrawDistanceM > 0
+      ? minFollowDrawDistanceM
+      : REMOTE_FOLLOW_MIN_DRAW_DISTANCE_M;
+
   const [offlineEnabled, setOfflineEnabled] = useState(false);
   const [isRequestPending, setIsRequestPending] = useState(false);
   const [activeCommand, setActiveCommand] = useState<RemoteDriveVector>({
@@ -140,12 +161,26 @@ export function useRemoteDrive({
   });
   const [isFollowingIcon, setIsFollowingIcon] = useState(false);
   const [followTarget, setFollowTarget] = useState<GeoCoord | null>(null);
+  const [followPath, setFollowPath] = useState<GeoCoord[]>([]);
+  const [followDrawnMeters, setFollowDrawnMeters] = useState(0);
+  const [isFollowThresholdMet, setIsFollowThresholdMet] = useState(false);
 
   const latestCommandRef = useRef<RemoteDriveVector>({ forward: 0, turn: 0 });
   const isTouchingRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const followTargetRef = useRef<GeoCoord | null>(null);
+  const followPathRef = useRef<GeoCoord[]>([]);
+  const followProgressRef = useRef(0);
+  const followThresholdMetRef = useRef(false);
   const followTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const roverPositionRef = useRef<GeoCoord | null>(roverPosition);
+  roverPositionRef.current = roverPosition ?? null;
+  const getRoverPositionRef = useRef(getRoverPosition);
+  getRoverPositionRef.current = getRoverPosition;
+  const readLiveRoverPosition = useCallback(
+    () => getRoverPositionRef.current?.() ?? roverPositionRef.current,
+    [],
+  );
   // The rover-side follow controller ignores targets older than the latest
   // sequence number. Keep this monotonic across drag gestures so a new drag
   // cannot be mistaken for a late packet from the previous one.
@@ -246,28 +281,33 @@ export function useRemoteDrive({
     [offlinePreview, socketConnected],
   );
 
-  const endIconFollow = useCallback(() => {
-    const wasFollowing =
-      followTimerRef.current !== null || followTargetRef.current !== null;
+  const resetFollowRefsAndState = useCallback(() => {
     stopFollowTimer();
     followTargetRef.current = null;
+    followPathRef.current = [];
+    followProgressRef.current = 0;
+    followThresholdMetRef.current = false;
     if (mountedRef.current) {
       setIsFollowingIcon(false);
       setFollowTarget(null);
-    }
-    if (wasFollowing && !offlinePreview) {
-      emitDrivePacket({ forward: 0, turn: 0 });
-    }
-  }, [emitDrivePacket, offlinePreview, stopFollowTimer]);
-
-  const cancelFollowWithoutStop = useCallback(() => {
-    stopFollowTimer();
-    followTargetRef.current = null;
-    if (mountedRef.current) {
-      setIsFollowingIcon(false);
-      setFollowTarget(null);
+      setFollowPath([]);
+      setFollowDrawnMeters(0);
+      setIsFollowThresholdMet(false);
     }
   }, [stopFollowTimer]);
+
+  const endIconFollow = useCallback(() => {
+    const hadEmittedFollow =
+      followTimerRef.current !== null || followThresholdMetRef.current;
+    resetFollowRefsAndState();
+    if (hadEmittedFollow && !offlinePreview) {
+      emitDrivePacket({ forward: 0, turn: 0 });
+    }
+  }, [emitDrivePacket, offlinePreview, resetFollowRefsAndState]);
+
+  const cancelFollowWithoutStop = useCallback(() => {
+    resetFollowRefsAndState();
+  }, [resetFollowRefsAndState]);
 
   const startIconFollow = useCallback(
     (coord: GeoCoord) => {
@@ -287,26 +327,26 @@ export function useRemoteDrive({
           setActiveCommand({ forward: 0, turn: 0 });
         }
       }
-      followTargetRef.current = coord;
+      // Begin drawing the line locally; do NOT emit remote_follow until
+      // the drawn distance reaches `followMinDrawMeters`.
+      stopFollowTimer();
+      followPathRef.current = [coord];
+      followProgressRef.current = 0;
+      followThresholdMetRef.current = false;
+      followTargetRef.current = null;
       if (mountedRef.current) {
         setIsFollowingIcon(true);
         setFollowTarget(coord);
-      }
-      if (offlinePreview) return;
-      emitFollowPacket(coord);
-      if (followTimerRef.current === null) {
-        followTimerRef.current = setInterval(() => {
-          if (followTargetRef.current) {
-            emitFollowPacket(followTargetRef.current);
-          }
-        }, REMOTE_FOLLOW_INTERVAL_MS);
+        setFollowPath([coord]);
+        setFollowDrawnMeters(0);
+        setIsFollowThresholdMet(false);
       }
     },
     [
-      emitFollowPacket,
       isRemoteOn,
       offlinePreview,
       socketConnected,
+      stopFollowTimer,
       stopLatched,
       stopStreamTimer,
     ],
@@ -314,13 +354,60 @@ export function useRemoteDrive({
 
   const updateIconFollow = useCallback(
     (coord: GeoCoord) => {
-      if (followTargetRef.current === null || !isValidGeoCoord(coord)) return;
-      followTargetRef.current = coord;
+      if (followPathRef.current.length === 0 || !isValidGeoCoord(coord)) return;
+      const nextPath = appendPolylineSample(followPathRef.current, coord);
+      if (nextPath !== followPathRef.current) {
+        followPathRef.current = nextPath;
+        if (mountedRef.current) {
+          setFollowPath(nextPath);
+        }
+      }
+
+      const drawnM = polylineLengthMeters(followPathRef.current);
       if (mountedRef.current) {
-        setFollowTarget(coord);
+        setFollowDrawnMeters(drawnM);
+      }
+
+      if (drawnM < followMinDrawMeters) {
+        return;
+      }
+
+      const step = nextLineFollowTarget(
+        followPathRef.current,
+        readLiveRoverPosition(),
+        followProgressRef.current,
+      );
+      if (!step) return;
+
+      followThresholdMetRef.current = true;
+      followProgressRef.current = step.progressM;
+      followTargetRef.current = step.target;
+      if (mountedRef.current) {
+        setIsFollowThresholdMet(true);
+        setFollowTarget(step.target);
+      }
+
+      if (offlinePreview) return;
+
+      if (followTimerRef.current === null) {
+        emitFollowPacket(step.target);
+        followTimerRef.current = setInterval(() => {
+          if (!followThresholdMetRef.current || followPathRef.current.length < 2) {
+            return;
+          }
+          const nextStep = nextLineFollowTarget(
+            followPathRef.current,
+            readLiveRoverPosition(),
+            followProgressRef.current,
+          );
+          if (!nextStep) return;
+          followProgressRef.current = nextStep.progressM;
+          followTargetRef.current = nextStep.target;
+          emitFollowPacket(nextStep.target);
+        }, REMOTE_FOLLOW_INTERVAL_MS);
       }
     },
-    [],
+    [emitFollowPacket, followMinDrawMeters, offlinePreview, readLiveRoverPosition],
   );
 
   const releaseStick = useCallback(() => {
@@ -346,7 +433,11 @@ export function useRemoteDrive({
       }
 
       // Priority rule: touching the joystick stops any active icon drag timer immediately.
-      if (followTimerRef.current !== null || followTargetRef.current !== null) {
+      if (
+        followTimerRef.current !== null ||
+        followTargetRef.current !== null ||
+        followPathRef.current.length > 0
+      ) {
         cancelFollowWithoutStop();
       }
 
@@ -404,11 +495,17 @@ export function useRemoteDrive({
       stopStreamTimer();
       stopFollowTimer();
       followTargetRef.current = null;
+      followPathRef.current = [];
+      followProgressRef.current = 0;
+      followThresholdMetRef.current = false;
       latestCommandRef.current = { forward: 0, turn: 0 };
       if (mountedRef.current) {
         setActiveCommand({ forward: 0, turn: 0 });
         setIsFollowingIcon(false);
         setFollowTarget(null);
+        setFollowPath([]);
+        setFollowDrawnMeters(0);
+        setIsFollowThresholdMet(false);
       }
     };
     socket.on("disconnect", handleDisconnect);
@@ -442,7 +539,7 @@ export function useRemoteDrive({
         isTouchingRef.current ||
         timerRef.current !== null ||
         followTimerRef.current !== null ||
-        followTargetRef.current !== null;
+        followThresholdMetRef.current;
       isTouchingRef.current = false;
       if (timerRef.current !== null) {
         clearInterval(timerRef.current);
@@ -453,6 +550,9 @@ export function useRemoteDrive({
         followTimerRef.current = null;
       }
       followTargetRef.current = null;
+      followPathRef.current = [];
+      followProgressRef.current = 0;
+      followThresholdMetRef.current = false;
       if (wasActive && !offlinePreview) {
         try {
           socketRef.current?.emit(PX4_SOCKET_EVENTS.REMOTE_DRIVE, {
@@ -541,6 +641,10 @@ export function useRemoteDrive({
     activeCommand,
     isFollowingIcon,
     followTarget,
+    followPath,
+    followDrawnMeters,
+    followMinDrawMeters,
+    isFollowThresholdMet,
     enableRemote,
     disableRemote,
     toggleRemote,

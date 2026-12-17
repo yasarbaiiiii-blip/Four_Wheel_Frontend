@@ -97,6 +97,9 @@ export const PX4_MISSION = {
   STOP: "/api/mission/stop",
   CLEAR: "/api/mission/clear",
 
+  // Waypoint capture (records rover's raw RTK position as the last waypoint).
+  CAPTURE_POINT: "/api/capture/point",
+
   // Not available in the current backend.
   RESTART: "/api/mission/restart",
   POINT_EVENTS: "/api/mission/point/events",

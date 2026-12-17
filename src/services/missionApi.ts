@@ -526,6 +526,8 @@ export interface MissionReportPoint {
   tilt_motor_deg?: number | null;
   before_tilt?: TiltMeasurementSnapshot | null;
   after_tilt?: TiltMeasurementSnapshot | null;
+  retry_count?: number;
+  rc_used?: boolean;
 }
 
 export interface MissionReportSummary {
@@ -570,6 +572,16 @@ export interface CanonicalMissionReport {
 
   /** Total elapsed mission run duration recorded by rover timing monitor (seconds). */
   mission_time_s?: number | null;
+
+  /** Control switches & field event telemetry for mission reporting. */
+  retry_enabled?: boolean | null;
+  retry_count?: number | null;
+  slope_tilt_enabled?: boolean | null;
+  along_tilt_enabled?: boolean | null;
+  pause_count?: number | null;
+  pause_reasons?: string[] | null;
+  rc_used?: boolean | null;
+  rc_used_count?: number | null;
 
   summary:
     MissionReportSummary;
@@ -1110,6 +1122,44 @@ export async function clearMission(
   );
 }
 
+export interface CapturePointCoords {
+  point_id: string;
+  number: number;
+  lat: number;
+  lon: number;
+  altitude_msl_m?: number | null;
+  samples?: number;
+  scatter_mm?: number;
+}
+
+export interface CapturePointLaserStatus {
+  requested: boolean;
+  on: boolean;
+  message?: string;
+}
+
+export interface CapturePointResponse {
+  success: boolean;
+  message?: string;
+  error?: string;
+  point?: CapturePointCoords;
+  laser?: CapturePointLaserStatus;
+  upload?: MissionUploadResponse;
+  mission?: MissionRuntimeState;
+}
+
+/**
+ * Capture the rover's current averaged RTK FIXED position as the last waypoint
+ * of the current mission (POST /api/capture/point).
+ */
+export async function captureWaypoint(): Promise<CapturePointResponse> {
+  return apiPost<CapturePointResponse>(
+    PX4_MISSION.CAPTURE_POINT,
+    undefined,
+    { timeoutMs: 20_000 },
+  );
+}
+
 /**
  * Answers the operator question for a point settling 31-35mm out.
  * true = mark point anyway; false = skip point.
@@ -1149,5 +1199,6 @@ export default {
   skipMissionPoint,
   stopMission,
   clearMission,
+  captureWaypoint,
   answerMarking,
 };

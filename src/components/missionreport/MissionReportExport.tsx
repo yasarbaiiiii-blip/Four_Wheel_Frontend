@@ -19,13 +19,16 @@ import { colors } from '../../theme/colors';
 import { PATH_PLAN_GLASS, PATH_PLAN_HEADER } from '../../constants/pathPlanGlass';
 import { Waypoint } from './types';
 import {
+  REPORT_TEMPLATE_OPTIONS,
   buildMissionReportModel,
   generatePDFHTML,
   generateReportCsv,
+  type ReportTemplateId,
   type ReportTiming,
 } from '../../utils/exportHelpers';
 import { buildMissionReportXlsx } from '../../utils/missionReportXlsx';
-import { downloadFileToDevice, getMimeType } from '../../utils/downloadHelper';
+import { downloadFileToDevice } from '../../utils/downloadHelper';
+import { normalizeExportFilename } from '../../utils/filenameSanitize';
 import type { WaypointUiStatus } from '../../types/missionWaypointStatus';
 import type { RawGnssSurveySnapshot } from '../../services/missionApi';
 
@@ -43,6 +46,8 @@ export type MissionReportExportProps = {
       remark?: string;
       // Frozen RAW GNSS survey-truth snapshot (its radial error is the exported GNSS accuracy).
       survey?: RawGnssSurveySnapshot | null;
+      retryCount?: number;
+      rcUsed?: boolean;
       // Accuracy fields
       hrms?: number;
       vrms?: number;
@@ -85,8 +90,10 @@ const MissionReportExport: React.FC<MissionReportExportProps> = ({
     MissionReportExportProps['statusMap'] | null
   >(null);
   const [reportTiming, setReportTiming] = useState<ReportTiming | null>(null);
-  const [exportFormat, setExportFormat] = useState<'excel' | 'pdf'>('excel');
+  const [exportFormat, setExportFormat] = useState<'excel' | 'pdf'>('pdf');
   const [exportMethod, setExportMethod] = useState<'share' | 'save'>('save');
+  const [selectedTemplate, setSelectedTemplate] =
+    useState<ReportTemplateId>('classic');
   const [isDownloading, setIsDownloading] = useState(false);
   const [showFilenameDialog, setShowFilenameDialog] = useState(false);
   const [exportFilename, setExportFilename] = useState('mission_report');
@@ -143,6 +150,16 @@ const MissionReportExport: React.FC<MissionReportExportProps> = ({
     errorPoints,
     successRate,
     totalMissionTime: missionDuration,
+    averageMm,
+    minOverallMm,
+    maxOverallMm,
+    tiltEnabled,
+    tiltModeLabel,
+    tiltedPoints,
+    totalRetries,
+    pauseCount,
+    rcUsed,
+    rcUsedCount,
   } = reportModel.stats;
 
   // Fallback share since Expo managed workflow doesn't support SAF
@@ -208,8 +225,8 @@ const MissionReportExport: React.FC<MissionReportExportProps> = ({
 
       if (exportFormat === 'excel') {
         try {
-          const workbook = await buildMissionReportXlsx(model);
-          filename = `${baseName}.xlsx`;
+          const workbook = await buildMissionReportXlsx(model, selectedTemplate);
+          filename = normalizeExportFilename(baseName, 'xlsx', 'mission_report');
           fileUri = `${FileSystem.documentDirectory}${filename}`;
           await FileSystem.writeAsStringAsync(fileUri, workbook.base64, {
             encoding: FileSystem.EncodingType.Base64,
@@ -219,20 +236,23 @@ const MissionReportExport: React.FC<MissionReportExportProps> = ({
           formatName = 'Excel';
           console.log('[Export] Excel file created:', fileUri);
         } catch (xlsxError) {
-          // Never lose the export: fall back to the same ten columns as CSV.
+          // Never lose the export: fall back to the same columns as CSV.
           console.warn('[Export] Excel build failed, writing CSV instead:', xlsxError);
-          filename = `${baseName}.csv`;
+          filename = normalizeExportFilename(baseName, 'csv', 'mission_report');
           fileUri = `${FileSystem.documentDirectory}${filename}`;
-          await FileSystem.writeAsStringAsync(fileUri, generateReportCsv(model.rows));
+          await FileSystem.writeAsStringAsync(
+            fileUri,
+            generateReportCsv(model.rows, model.timing ?? undefined),
+          );
           mimeType = 'text/csv';
           formatName = 'CSV';
         }
       } else {
         console.log('[Export] Generating PDF file...');
-        filename = `${baseName}.pdf`;
+        filename = normalizeExportFilename(baseName, 'pdf', 'mission_report');
         // expo-print already saves to a shareable location.
         const { uri } = await Print.printToFileAsync({
-          html: generatePDFHTML(model),
+          html: generatePDFHTML(model, selectedTemplate),
         });
         fileUri = uri;
         mimeType = 'application/pdf';
@@ -431,6 +451,59 @@ const MissionReportExport: React.FC<MissionReportExportProps> = ({
                     <Text style={styles.previewLabel}>Total mission time:</Text>
                     <Text style={styles.previewValue}>{missionDuration}</Text>
                   </View>
+                  <View style={styles.previewItem}>
+                    <Text style={styles.previewLabel}>Overall Accuracy (Low / Avg / High):</Text>
+                    <Text style={styles.previewValue}>
+                      {averageMm !== null && minOverallMm !== null && maxOverallMm !== null
+                        ? `${minOverallMm.toFixed(1)} / ${averageMm} / ${maxOverallMm.toFixed(1)} mm`
+                        : '—'}
+                    </Text>
+                  </View>
+                  <View style={styles.previewItem}>
+                    <Text style={styles.previewLabel}>Pole Tilt:</Text>
+                    <Text style={styles.previewValue}>
+                      {tiltEnabled ? `${tiltModeLabel} (${tiltedPoints}/${totalPoints})` : 'OFF'}
+                    </Text>
+                  </View>
+                  <View style={styles.previewItem}>
+                    <Text style={styles.previewLabel}>Retries · Pauses · RC:</Text>
+                    <Text style={styles.previewValue}>
+                      {`${totalRetries} Retries · ${pauseCount} Pauses · RC ${rcUsed ? `YES (${rcUsedCount}×)` : 'NO'}`}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              {/* Report Template Selection (4 templates) */}
+              <View style={styles.formatSection}>
+                <Text style={styles.sectionTitle}>Select Report Template</Text>
+                <View style={styles.templateGrid}>
+                  {REPORT_TEMPLATE_OPTIONS.map((tpl) => {
+                    const active = selectedTemplate === tpl.id;
+                    return (
+                      <TouchableOpacity
+                        key={tpl.id}
+                        style={[
+                          styles.templateCard,
+                          active && styles.templateCardSelected,
+                        ]}
+                        onPress={() => setSelectedTemplate(tpl.id)}
+                        disabled={isDownloading}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: active }}
+                      >
+                        <Text
+                          style={[
+                            styles.templateTitle,
+                            active && styles.templateTitleSelected,
+                          ]}
+                        >
+                          {tpl.shortTitle}
+                        </Text>
+                        <Text style={styles.templateSub}>{tpl.subtitle}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
               </View>
 
@@ -739,6 +812,37 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.text,
     marginBottom: 12,
+  },
+  templateGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  templateCard: {
+    width: '48.5%',
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: '#002244',
+    borderWidth: 2,
+    borderColor: 'rgba(103, 232, 249, 0.3)',
+  },
+  templateCardSelected: {
+    borderColor: '#10B981',
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+  },
+  templateTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.text,
+    marginBottom: 3,
+  },
+  templateTitleSelected: {
+    color: '#6EE7B7',
+  },
+  templateSub: {
+    fontSize: 10,
+    color: colors.textSecondary,
+    lineHeight: 14,
   },
   formatOption: {
     flexDirection: 'row',

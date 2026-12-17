@@ -11,6 +11,7 @@ import Svg, { Circle, G, Line, Polygon } from 'react-native-svg';
 import { MISSION_PROGRESS_LAYOUT } from '../constants/missionProgressLayout';
 import { useRover } from '../context/RoverContext';
 import { RobotSettingsModal } from '../components/dashboard/RobotSettingsModal';
+import { FilenamePromptModal } from '../components/shared/FilenamePromptModal';
 import { saveParamsToFile, loadParamsFromFile } from '../services/paramFileService';
 import { CATEGORIES } from '../types/robotSettings';
 import { asFiniteNumber, formatCoord } from '../utils/formatCoord';
@@ -365,6 +366,8 @@ export default function DashboardScreen({ isLightMode = false }: { isLightMode?:
   const { telemetry, connectionState, roverPosition, services } = useRover();
   const mountedRef = useRef(true);
   const [showRobotSettings, setShowRobotSettings] = useState(false);
+  const [showParamFilenameModal, setShowParamFilenameModal] = useState(false);
+  const [paramFilenameInitial, setParamFilenameInitial] = useState('rover_params');
   const [paramSaving, setParamSaving] = useState(false);
   const [paramLoading, setParamLoading] = useState(false);
 
@@ -375,11 +378,19 @@ export default function DashboardScreen({ isLightMode = false }: { isLightMode?:
     };
   }, []);
 
-  const handleSaveParams = async () => {
+  const handleSaveParams = () => {
+    if (paramSaving) return;
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+    setParamFilenameInitial(`rover_params_${stamp}`);
+    setShowParamFilenameModal(true);
+  };
+
+  const handleConfirmSaveParams = async (chosenFilename: string) => {
+    setShowParamFilenameModal(false);
     if (paramSaving) return;
     setParamSaving(true);
     try {
-      await saveParamsToFile(services);
+      await saveParamsToFile(services, chosenFilename);
     } finally {
       if (mountedRef.current) setParamSaving(false);
     }
@@ -738,6 +749,17 @@ export default function DashboardScreen({ isLightMode = false }: { isLightMode?:
       </View>
 
       <RobotSettingsModal visible={showRobotSettings} onClose={() => setShowRobotSettings(false)} />
+      <FilenamePromptModal
+        visible={showParamFilenameModal}
+        title="Save Parameters"
+        formatLabel="Format: Mission Planner Parameters (.param)"
+        initialFilename={paramFilenameInitial}
+        confirmLabel="Save"
+        onConfirm={(name) => {
+          void handleConfirmSaveParams(name);
+        }}
+        onCancel={() => setShowParamFilenameModal(false)}
+      />
     </View>
   );
 }

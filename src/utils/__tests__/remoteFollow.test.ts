@@ -1,9 +1,16 @@
 import {
   REMOTE_FOLLOW_INTERVAL_MS,
   REMOTE_FOLLOW_MAX_DISTANCE_M,
+  REMOTE_FOLLOW_MIN_DRAW_DISTANCE_M,
+  appendPolylineSample,
+  buildRemoteFollowPathGeoJson,
   buildRemoteFollowTetherGeoJson,
+  computePolylineProgressMeters,
   haversineDistanceMeters,
   isValidGeoCoord,
+  nextLineFollowTarget,
+  polylineLengthMeters,
+  samplePolylineAtMeters,
 } from "../remoteFollow";
 import { formatMissionClock } from "../missionProgressMetrics";
 
@@ -39,5 +46,42 @@ describe("remoteFollow geometry and tether GeoJSON", () => {
     const farGeo = buildRemoteFollowTetherGeoJson(rover, far);
     expect(farGeo?.features[0].properties.out_of_range).toBe(1);
     expect(isValidGeoCoord({ latitude: 0, longitude: 0 })).toBe(false);
+  });
+
+  it("samples drawn polylines, computes threshold, and steps along the line", () => {
+    const start = { latitude: 13.07200, longitude: 80.26190 };
+    const mid1 = { latitude: 13.072009, longitude: 80.26190 }; // ~1.0 m north
+    const mid2 = { latitude: 13.072027, longitude: 80.26190 }; // ~3.0 m north
+    const turn = { latitude: 13.072027, longitude: 80.261928 }; // ~3.0 m east from mid2
+
+    let pts = appendPolylineSample([], start);
+    pts = appendPolylineSample(pts, { latitude: 13.0720005, longitude: 80.26190 }); // < 0.2m jitter ignored
+    expect(pts).toHaveLength(1);
+
+    pts = appendPolylineSample(pts, mid1);
+    expect(polylineLengthMeters(pts)).toBeLessThan(REMOTE_FOLLOW_MIN_DRAW_DISTANCE_M);
+    expect(buildRemoteFollowPathGeoJson(pts)?.features[0].properties.threshold_met).toBe(0);
+
+    pts = appendPolylineSample(pts, mid2);
+    pts = appendPolylineSample(pts, turn);
+    const totalLen = polylineLengthMeters(pts);
+    expect(totalLen).toBeGreaterThan(5.0);
+    expect(buildRemoteFollowPathGeoJson(pts)?.features[0].properties.threshold_met).toBe(1);
+
+    const sampled = samplePolylineAtMeters(pts, 1.5);
+    expect(sampled).not.toBeNull();
+    expect(sampled!.longitude).toBeCloseTo(start.longitude, 6);
+
+    const progress = computePolylineProgressMeters(pts, {
+      latitude: 13.072018,
+      longitude: 80.26190,
+    });
+    expect(progress).toBeGreaterThan(1.8);
+    expect(progress).toBeLessThan(2.3);
+
+    const step = nextLineFollowTarget(pts, { latitude: 13.072018, longitude: 80.26190 }, progress, 0.8);
+    expect(step).not.toBeNull();
+    expect(step!.target.latitude).toBeGreaterThan(13.072018);
+    expect(step!.target.longitude).toBeCloseTo(80.26190, 5);
   });
 });

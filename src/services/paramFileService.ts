@@ -11,6 +11,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as DocumentPicker from 'expo-document-picker';
 import { Alert } from 'react-native';
 import { downloadFileToDevice } from '../utils/downloadHelper';
+import { normalizeExportFilename } from '../utils/filenameSanitize';
 import { ParamDownloadResponse, ParamUploadResponse } from '../types/params';
 
 interface RoverServices {
@@ -22,7 +23,10 @@ interface RoverServices {
  * Save all vehicle parameters to a .param file on the device.
  * Fetches params from backend, writes to temp file, then opens native save dialog.
  */
-export async function saveParamsToFile(services: RoverServices): Promise<boolean> {
+export async function saveParamsToFile(
+  services: RoverServices,
+  customFilename?: string,
+): Promise<boolean> {
   try {
     const result = await services.downloadParams();
 
@@ -31,7 +35,11 @@ export async function saveParamsToFile(services: RoverServices): Promise<boolean
       return false;
     }
 
-    const filename = result.filename || `rover_params_${Date.now()}.param`;
+    const defaultName = result.filename || `rover_params_${Date.now()}.param`;
+    const filename =
+      typeof customFilename === 'string' && customFilename.trim().length > 0
+        ? normalizeExportFilename(customFilename, 'param', 'rover_params')
+        : defaultName;
     const fileUri = `${FileSystem.documentDirectory}${filename}`;
 
     await FileSystem.writeAsStringAsync(fileUri, result.content, {

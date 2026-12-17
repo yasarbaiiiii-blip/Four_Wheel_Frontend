@@ -63,6 +63,9 @@ export interface MissionRemoteFollowHandlers {
 export interface MissionRemoteFollowState {
   enabled: boolean;
   isFollowing: boolean;
+  drawnMeters?: number;
+  minDrawMeters?: number;
+  thresholdMet?: boolean;
 }
 
 export interface FieldMapContextValue {
@@ -114,7 +117,11 @@ export function FieldMapProvider({
 
   const setRemoteFollowState = useCallback((next: MissionRemoteFollowState) => {
     setRemoteFollow((prev) =>
-      prev.enabled === next.enabled && prev.isFollowing === next.isFollowing
+      prev.enabled === next.enabled &&
+      prev.isFollowing === next.isFollowing &&
+      prev.drawnMeters === next.drawnMeters &&
+      prev.minDrawMeters === next.minDrawMeters &&
+      prev.thresholdMet === next.thresholdMet
         ? prev
         : next,
     );

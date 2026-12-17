@@ -311,8 +311,9 @@ describe("useRemoteDrive", () => {
     hook.unmount();
   });
 
-  it("streams remote_follow every 80 ms on icon drag, sends remote_drive 0 on release, and yields to joystick", () => {
+  it("waits for minimum drawn line distance, follows only along drawn polyline while held, stops on release, and yields to joystick", () => {
     const socket = createSocketStub();
+    let roverPos = { latitude: 13.0720612, longitude: 80.2619641 };
     const hook = mountHook({
       socket,
       socketConnected: true,
@@ -320,33 +321,58 @@ describe("useRemoteDrive", () => {
       remoteAvailable: true,
       missionState: "PAUSED",
       stopLatched: false,
+      getRoverPosition: () => roverPos,
     });
 
     const p1 = { latitude: 13.0720612, longitude: 80.2619641 };
-    const p2 = { latitude: 13.07208, longitude: 80.26198 };
+    const pShort = { latitude: 13.07207, longitude: 80.2619641 }; // ~1.0 m (< 2.0 m)
+    const pLong = { latitude: 13.07209, longitude: 80.2619641 };  // ~3.2 m (>= 2.0 m)
 
     act(() => {
       hook.current.startIconFollow(p1);
     });
     expect(hook.current.isFollowingIcon).toBe(true);
-    expect(socket.emit).toHaveBeenCalledTimes(1);
-    expect(socket.emit).toHaveBeenLastCalledWith("remote_follow", {
-      lat: p1.latitude,
-      lon: p1.longitude,
-      sequence: 1,
+    expect(hook.current.isFollowThresholdMet).toBe(false);
+    expect(socket.emit).not.toHaveBeenCalled();
+
+    // Still below 2.0 m: emits nothing; releasing below threshold sends no movement
+    act(() => {
+      hook.current.updateIconFollow(pShort);
+      jest.advanceTimersByTime(160);
     });
+    expect(hook.current.isFollowThresholdMet).toBe(false);
+    expect(socket.emit).not.toHaveBeenCalled();
 
     act(() => {
-      hook.current.updateIconFollow(p2);
+      hook.current.endIconFollow();
+    });
+    expect(hook.current.isFollowingIcon).toBe(false);
+    expect(socket.emit).not.toHaveBeenCalled();
+
+    // Now draw >= 2.0 m while holding
+    act(() => {
+      hook.current.startIconFollow(p1);
+      hook.current.updateIconFollow(pShort);
+      hook.current.updateIconFollow(pLong);
+    });
+    expect(hook.current.isFollowThresholdMet).toBe(true);
+    expect(socket.emit).toHaveBeenCalledTimes(1);
+    const firstEmit = socket.emit.mock.calls[0];
+    expect(firstEmit[0]).toBe("remote_follow");
+    expect(firstEmit[1].sequence).toBe(1);
+    expect(firstEmit[1].lat).toBeGreaterThan(p1.latitude);
+    expect(firstEmit[1].lat).toBeLessThan(pLong.latitude);
+
+    // Rover advances along the line -> lookahead steps further along the line
+    roverPos = { latitude: 13.07208, longitude: 80.2619641 };
+    act(() => {
       jest.advanceTimersByTime(80);
     });
-    expect(socket.emit).toHaveBeenLastCalledWith("remote_follow", {
-      lat: p2.latitude,
-      lon: p2.longitude,
-      sequence: 2,
-    });
+    expect(socket.emit).toHaveBeenCalledTimes(2);
+    expect(socket.emit.mock.calls[1][1].sequence).toBe(2);
+    expect(socket.emit.mock.calls[1][1].lat).toBeGreaterThan(firstEmit[1].lat);
 
-    // Finger lifted: stops timer and sends remote_drive {0, 0} once
+    // Finger lifted: stops timer immediately and sends remote_drive {0, 0} once
     act(() => {
       hook.current.endIconFollow();
     });
@@ -356,9 +382,11 @@ describe("useRemoteDrive", () => {
       turn: 0,
     });
 
-    // Start dragging again, then touch joystick: drag cancels immediately and joystick takes over
+    // Draw past threshold again, then touch joystick: drag cancels immediately and joystick takes over
     act(() => {
+      roverPos = p1;
       hook.current.startIconFollow(p1);
+      hook.current.updateIconFollow(pLong);
       hook.current.updateStickCommand(0.5, 0);
     });
     expect(hook.current.isFollowingIcon).toBe(false);
