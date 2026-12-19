@@ -4,7 +4,16 @@ jest.mock("../apiClient", () => ({
 }));
 
 import { apiGet, apiPost, apiPostMultipart, apiPut } from "../apiClient";
-import { applyMissionExtension, getMissionExtension, previewMissionExtension, uploadMissionCsv } from "../missionApi";
+import { classifyHttpError } from "../apiError";
+import {
+  applyMissionExtension,
+  getMissionExtension,
+  previewMissionExtension,
+  uploadMissionCsv,
+  uploadMissionFile,
+  DWG_MAX_UPLOAD_BYTES,
+  DWG_UPLOAD_TIMEOUT_MS,
+} from "../missionApi";
 
 const get = apiGet as jest.Mock;
 const post = apiPost as jest.Mock;
@@ -55,5 +64,31 @@ describe("legacy multipart upload", () => {
     await expect(uploadMissionCsv({ file, extensionMode: "ENABLE", dummyPointDistanceM: 0.05 })).rejects.toThrow(/0\.1 and 20\.0/);
     await expect(uploadMissionCsv({ file, extensionMode: "ENABLE", dummyPointDistanceM: 4, triggerDistanceM: 9 })).rejects.toThrow(/1\.0 and 5\.0/);
     expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("uploads .dwg files with optional zone, 90 s timeout, and 30 MB guard", async () => {
+    const dwg = { uri: "file:///NAVIA.DWG", name: "NAVIA.DWG", size: 12 * 1024 * 1024 } as never;
+    await uploadMissionFile({ file: dwg, zone: "44n", extensionMode: "DISABLE" });
+    expect(upload).toHaveBeenCalledWith(
+      "/api/mission/upload",
+      expect.any(FormData),
+      { timeoutMs: DWG_UPLOAD_TIMEOUT_MS },
+    );
+    expect(sentFields()).toMatchObject({ zone: "44N", extension_mode: "DISABLE" });
+
+    const oversized = { uri: "file:///BIG.dwg", name: "BIG.dwg", size: DWG_MAX_UPLOAD_BYTES + 1 } as never;
+    await expect(uploadMissionFile({ file: oversized, extensionMode: "DISABLE" })).rejects.toThrow(/30 MB/);
+  });
+
+  it("preserves top-level reason from 422 refusal payloads", () => {
+    const err = classifyHttpError(
+      422,
+      JSON.stringify({ success: false, reason: "ZONE_REQUIRED", message: "Rover has no GNSS fix." }),
+      "/api/mission/upload",
+    );
+    expect(err.statusCode).toBe(422);
+    expect(err.reason).toBe("ZONE_REQUIRED");
+    expect(err.code).toBe("ZONE_REQUIRED");
+    expect(err.message).toBe("Rover has no GNSS fix.");
   });
 });

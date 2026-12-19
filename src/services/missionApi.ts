@@ -67,6 +67,9 @@ export interface FailDecisionInfo {
 export interface MissionUploadOptions {
   file: DocumentPickerAsset;
 
+  /** Optional UTM zone (e.g. "44N", "44", "43S") when uploading a .dwg drawing. */
+  zone?: string;
+
   extensionMode:
     MissionExtensionMode;
 
@@ -86,6 +89,7 @@ export interface MissionUploadOptions {
 export interface MissionUploadMetadata {
   schema_version: number;
   mission_id: string;
+  filename?: string;
   active_filename: string;
   original_filename: string;
   checksum_sha256: string;
@@ -337,12 +341,21 @@ export interface MissionRuntimeState {
   [key: string]: unknown;
 }
 
+export interface DwgUploadInfo {
+  zone: string;
+  zone_source: "rover position" | "selected" | string;
+  seconds: number;
+  summary: string;
+}
+
 export interface MissionUploadResponse {
   success: boolean;
   message: string;
 
   upload:
     MissionUploadMetadata;
+
+  dwg?: DwgUploadInfo;
 
   mission:
     MissionRuntimeState;
@@ -699,28 +712,42 @@ export interface ClearMissionResponse {
 
 // ── Validation ────────────────────────────────────────────────────────────────
 
-function validateCsvFile(
+export const DWG_MAX_UPLOAD_BYTES = 30 * 1024 * 1024;
+export const DWG_UPLOAD_TIMEOUT_MS = 90_000;
+
+export function isDwgFilename(filename: string | undefined | null): boolean {
+  return typeof filename === "string" && filename.trim().toLowerCase().endsWith(".dwg");
+}
+
+function validateMissionUploadFile(
   file: DocumentPickerAsset,
-): void {
+): { isDwg: boolean } {
   const filename =
     file.name?.trim() ?? "";
 
   if (!file.uri) {
     throw new Error(
-      "The selected CSV file has no readable URI.",
+      "The selected mission file has no readable URI.",
     );
   }
 
-  if (
-    !filename ||
-    !filename
-      .toLowerCase()
-      .endsWith(".csv")
-  ) {
+  const lower = filename.toLowerCase();
+  const isCsv = lower.endsWith(".csv");
+  const isDwg = lower.endsWith(".dwg");
+
+  if (!filename || (!isCsv && !isDwg)) {
     throw new Error(
-      "Please select a valid CSV mission file.",
+      "Please select a valid CSV or DWG mission file.",
     );
   }
+
+  if (isDwg && typeof file.size === "number" && file.size > DWG_MAX_UPLOAD_BYTES) {
+    throw new Error(
+      "The selected DWG drawing exceeds the 30 MB upload limit.",
+    );
+  }
+
+  return { isDwg };
 }
 
 // ── Mission upload ────────────────────────────────────────────────────────────
@@ -730,12 +757,13 @@ export async function uploadMissionCsv(
 ): Promise<MissionUploadResponse> {
   const {
     file,
+    zone,
     extensionMode,
     dummyPointDistanceM,
     triggerDistanceM,
   } = options;
 
-  validateCsvFile(file);
+  const { isDwg } = validateMissionUploadFile(file);
 
   if (
     extensionMode !== "ENABLE" &&
@@ -782,12 +810,16 @@ export async function uploadMissionCsv(
       uri: file.uri,
       name:
         file.name ||
-        "mission.csv",
+        (isDwg ? "drawing.dwg" : "mission.csv"),
       type:
         file.mimeType ||
-        "text/csv",
+        (isDwg ? "application/acad" : "text/csv"),
     } as any,
   );
+
+  if (isDwg && typeof zone === "string" && zone.trim().length > 0) {
+    formData.append("zone", zone.trim().toUpperCase());
+  }
 
   formData.append(
     "extension_mode",
@@ -824,10 +856,12 @@ export async function uploadMissionCsv(
     PX4_MISSION.UPLOAD,
     formData,
     {
-      timeoutMs: 60_000,
+      timeoutMs: isDwg ? DWG_UPLOAD_TIMEOUT_MS : 60_000,
     },
   );
 }
+
+export const uploadMissionFile = uploadMissionCsv;
 
 /** Row-extension settings, limits and row-end geometry of the staged mission. */
 export async function getMissionExtension(): Promise<MissionExtensionResponse> {

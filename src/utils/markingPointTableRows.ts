@@ -293,6 +293,8 @@ export function buildMarkingPointListRevision(
 type SharableRow = MarkingPointStatus & {
   reached?: boolean;
   marked?: boolean;
+  retryCount?: number;
+  rcUsed?: boolean;
 };
 
 function sameRow(a: SharableRow | undefined, b: SharableRow | undefined): boolean {
@@ -302,6 +304,8 @@ function sameRow(a: SharableRow | undefined, b: SharableRow | undefined): boolea
     markingPointStatusRevision(a) === markingPointStatusRevision(b) &&
     a.reached === b.reached &&
     a.marked === b.marked &&
+    (a.retryCount ?? 0) === (b.retryCount ?? 0) &&
+    (a.rcUsed === true) === (b.rcUsed === true) &&
     // Export reads the whole survey object, not just the revisioned fields.
     JSON.stringify(a.survey ?? null) === JSON.stringify(b.survey ?? null)
   );

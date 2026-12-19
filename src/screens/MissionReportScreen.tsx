@@ -247,6 +247,17 @@ import {
   projectCanonicalReportForExport,
   reconcileMissionReportRow,
 } from "../adapters/backendMissionReportAdapter";
+import {
+  createEmptyFrontendRunCounters,
+  getFrontendPointCounterOverlay,
+  mergeFrontendCountersIntoStatusMap,
+  mergeFrontendCountersIntoTiming,
+  recordPauseClick,
+  recordRcClick,
+  recordRetryClick,
+  resolveCounterPointTarget,
+  type FrontendRunCounters,
+} from "../utils/frontendRunCounters";
 
 import {
   captureTerminalRppAccuracy,
@@ -289,6 +300,8 @@ type WpStatus = {
   // DYX RAW GNSS WAYPOINT DISPLAY
   // Frozen display-only physical stop snapshot from backend.
   survey?: RawGnssSurveySnapshot | null;
+  retryCount?: number;
+  rcUsed?: boolean;
 };
 
 /**
@@ -743,6 +756,55 @@ export default function MissionReportScreen({
     startTime: Date | null;
     endTime: Date | null;
   } | null>(null);
+  const frontendRunCountersRef = useRef<FrontendRunCounters>(
+    createEmptyFrontendRunCounters(),
+  );
+  const [frontendRunCountersVersion, setFrontendRunCountersVersion] = useState(0);
+  const frontendCounterPointContextRef = useRef<{
+    activeIndex: number | null;
+    activeFailDecision: { point_id?: string | null } | null;
+  }>({ activeIndex: null, activeFailDecision: null });
+
+  const resetFrontendRunCounters = useCallback(() => {
+    frontendRunCountersRef.current = createEmptyFrontendRunCounters();
+    setFrontendRunCountersVersion((v) => v + 1);
+  }, []);
+
+  const recordFrontendPauseClick = useCallback(() => {
+    frontendRunCountersRef.current = recordPauseClick(
+      frontendRunCountersRef.current,
+      "Operator Pause",
+    );
+    setFrontendRunCountersVersion((v) => v + 1);
+  }, []);
+
+  const getFrontendCounterTarget = useCallback(
+    () =>
+      resolveCounterPointTarget({
+        activeIndex: frontendCounterPointContextRef.current.activeIndex,
+        waypoints: waypointsRef.current,
+        activeFailDecision:
+          frontendCounterPointContextRef.current.activeFailDecision,
+        backendActivePointId: backendMissionRef.current?.active_point_id,
+      }),
+    [],
+  );
+
+  const recordFrontendRetryClick = useCallback(() => {
+    frontendRunCountersRef.current = recordRetryClick(
+      frontendRunCountersRef.current,
+      getFrontendCounterTarget(),
+    );
+    setFrontendRunCountersVersion((v) => v + 1);
+  }, [getFrontendCounterTarget]);
+
+  const recordFrontendRcClick = useCallback(() => {
+    frontendRunCountersRef.current = recordRcClick(
+      frontendRunCountersRef.current,
+      getFrontendCounterTarget(),
+    );
+    setFrontendRunCountersVersion((v) => v + 1);
+  }, [getFrontendCounterTarget]);
   const [hasPendingMissionStart, setHasPendingMissionStart] = useState(false);
   const [notification, setNotification] = useState<{
     visible: boolean;
@@ -1368,6 +1430,11 @@ export default function MissionReportScreen({
     currentIndex,
   ]);
 
+  frontendCounterPointContextRef.current = {
+    activeIndex: effectiveCurrentIndex,
+    activeFailDecision,
+  };
+
   /**
    * Mission Report uses only stored waypoint results.
    *
@@ -1653,6 +1720,12 @@ export default function MissionReportScreen({
                     ? previousRow.position_error_cm
                     : undefined;
 
+      const pointCounterOverlay = getFrontendPointCounterOverlay(
+        frontendRunCountersRef.current,
+        waypoint.sn,
+        pointNumber,
+      );
+
       if (displayRow) {
         next[waypoint.sn] = {
           reached:
@@ -1683,6 +1756,7 @@ export default function MissionReportScreen({
           // Independent RAW GNSS value for the new column only.
           survey:
             surveySnapshot,
+          ...pointCounterOverlay,
         };
 
         continue;
@@ -1711,6 +1785,7 @@ export default function MissionReportScreen({
 
         survey:
           surveySnapshot,
+        ...pointCounterOverlay,
       };
     }
 
@@ -1729,6 +1804,7 @@ export default function MissionReportScreen({
     backendMission?.waypoint_survey_snapshots,
     effectiveStatusMap,
     terminalRppAccuracyFallbackMap,
+    frontendRunCountersVersion,
   ]);
 
   // Development instrumentation: point event received -> row committed.
@@ -3095,6 +3171,7 @@ export default function MissionReportScreen({
     resetVerifiedProgress();
     setSocketPointResults(EMPTY_POINT_RESULTS);
     setPreviousMissionData(null);
+    resetFrontendRunCounters();
     const currentBackendMission = backendMissionRef.current;
     const nextBackendMission = currentBackendMission
       ? { ...currentBackendMission, point_results: {}, run_end: undefined }
@@ -3374,6 +3451,7 @@ export default function MissionReportScreen({
 
   const handlePause = async () => {
     const generation = commandGenerationRef.current;
+    recordFrontendPauseClick();
     try {
       console.log("[MissionReportScreen] Pausing mission...");
 
@@ -3600,6 +3678,11 @@ export default function MissionReportScreen({
     async (action: FailDecisionAction) => {
       if (isSendingFailDecision) {
         return { success: false, message: "Decision request in progress." };
+      }
+      if (action === "retry") {
+        recordFrontendRetryClick();
+      } else if (action === "pause_rc") {
+        recordFrontendRcClick();
       }
       setIsSendingFailDecision(true);
       try {
@@ -4055,26 +4138,70 @@ export default function MissionReportScreen({
   const fetchCanonicalExportData = useCallback(async () => {
     const response = await getReportForExport();
     if (!response?.success || response.available !== true || !response.report) {
-      return null;
+      const currentRows = reportStatusMapRef.current;
+      return Object.keys(currentRows).length > 0 ? currentRows : null;
     }
-    return projectCanonicalReportForExport(response.report);
+    const projected = projectCanonicalReportForExport(response.report);
+    return mergeFrontendCountersIntoStatusMap(
+      projected,
+      frontendRunCountersRef.current,
+      waypointsRef.current,
+      "sequence",
+    );
   }, [getReportForExport]);
 
   const fetchCanonicalExportTiming = useCallback(async () => {
     const response = await getReportForExport();
-    if (!response?.success || response.available !== true || !response.report) {
-      return null;
-    }
-    const report = response.report;
-    const mission = (report as { mission?: unknown }).mission as
-      | { started_at?: unknown; completed_at?: unknown }
-      | undefined;
+    const counters = frontendRunCountersRef.current;
     const textVal = (value: unknown) =>
       typeof value === "string" && value.trim() !== "" ? value : null;
     const boolVal = (value: unknown) =>
       typeof value === "boolean" ? value : null;
     const numVal = (value: unknown) =>
       typeof value === "number" && Number.isFinite(value) ? value : null;
+
+    if (!response?.success || response.available !== true || !response.report) {
+      const hasBackendOrFrontendData =
+        Boolean(backendMission?.mission_id) ||
+        Object.keys(reportStatusMapRef.current).length > 0 ||
+        counters.pauseCount > 0 ||
+        counters.retryCount > 0 ||
+        counters.rcUsedCount > 0;
+      if (!hasBackendOrFrontendData) {
+        return null;
+      }
+      return mergeFrontendCountersIntoTiming(
+        {
+          missionId: textVal(backendMission?.mission_id),
+          startedAt: null,
+          finishedAt: null,
+          runEnd: textVal(backendMission?.run_end),
+          statement: null,
+          missionTimeSec: numVal(backendMission?.mission_time_s),
+          retryEnabled: boolVal(backendMission?.retry_enabled),
+          retryCount: 0,
+          slopeTiltEnabled: boolVal(backendMission?.slope_tilt_enabled),
+          alongTiltEnabled: boolVal(backendMission?.along_tilt_enabled),
+          pauseCount:
+            numVal((backendMission as { pause_count?: unknown } | null)?.pause_count) ?? 0,
+          pauseReasons: Array.isArray(
+            (backendMission as { pause_reasons?: unknown } | null)?.pause_reasons,
+          )
+            ? (backendMission as { pause_reasons: unknown[] }).pause_reasons.filter(
+                (r): r is string => typeof r === "string" && r.trim().length > 0,
+              )
+            : null,
+          rcUsed: backendMission?.remote_state === "ON",
+          rcUsedCount: 0,
+        },
+        counters,
+      );
+    }
+
+    const report = response.report;
+    const mission = (report as { mission?: unknown }).mission as
+      | { started_at?: unknown; completed_at?: unknown }
+      | undefined;
     const ptRetries = Array.isArray(report.points)
       ? report.points.reduce(
           (sum, pt) =>
@@ -4088,41 +4215,53 @@ export default function MissionReportScreen({
     const ptRcCount = Array.isArray(report.points)
       ? report.points.filter((pt) => pt.rc_used === true).length
       : 0;
-    const rcUsedCount = numVal(report.rc_used_count) ?? ptRcCount;
-    return {
-      missionId:
-        textVal(report.mission_id) ??
-        textVal(report.mission_run_id) ??
-        textVal(backendMission?.mission_id),
-      startedAt: textVal(mission?.started_at),
-      finishedAt: textVal(mission?.completed_at),
-      runEnd:
-        textVal(report.run_end) ??
-        textVal((report as { termination?: unknown }).termination) ??
-        textVal(backendMission?.run_end),
-      statement: textVal(report.statement),
-      missionTimeSec: numVal(report.mission_time_s),
-      retryEnabled:
-        boolVal(report.retry_enabled) ??
-        boolVal(backendMission?.retry_enabled),
-      retryCount: numVal(report.retry_count) ?? ptRetries,
-      slopeTiltEnabled:
-        boolVal(report.slope_tilt_enabled) ??
-        boolVal(backendMission?.slope_tilt_enabled),
-      alongTiltEnabled:
-        boolVal(report.along_tilt_enabled) ??
-        boolVal(backendMission?.along_tilt_enabled),
-      pauseCount: numVal(report.pause_count),
-      pauseReasons: Array.isArray(report.pause_reasons)
-        ? report.pause_reasons.filter(
-            (r): r is string => typeof r === "string" && r.trim().length > 0,
-          )
-        : null,
-      rcUsed:
-        boolVal(report.rc_used) ??
-        (rcUsedCount > 0 ? true : backendMission?.remote_state === "ON" ? true : false),
-      rcUsedCount,
-    };
+    const rcUsedCount = Math.max(numVal(report.rc_used_count) ?? 0, ptRcCount);
+    const retryCount = Math.max(numVal(report.retry_count) ?? 0, ptRetries);
+    return mergeFrontendCountersIntoTiming(
+      {
+        missionId:
+          textVal(report.mission_id) ??
+          textVal(report.mission_run_id) ??
+          textVal(backendMission?.mission_id),
+        startedAt: textVal(mission?.started_at),
+        finishedAt: textVal(mission?.completed_at),
+        runEnd:
+          textVal(report.run_end) ??
+          textVal((report as { termination?: unknown }).termination) ??
+          textVal(backendMission?.run_end),
+        statement: textVal(report.statement),
+        missionTimeSec: numVal(report.mission_time_s) ?? numVal(backendMission?.mission_time_s),
+        retryEnabled:
+          boolVal(report.retry_enabled) ??
+          boolVal(backendMission?.retry_enabled) ??
+          (retryCount > 0 ? true : null),
+        retryCount,
+        slopeTiltEnabled:
+          boolVal(report.slope_tilt_enabled) ??
+          boolVal(backendMission?.slope_tilt_enabled),
+        alongTiltEnabled:
+          boolVal(report.along_tilt_enabled) ??
+          boolVal(backendMission?.along_tilt_enabled),
+        pauseCount:
+          numVal(report.pause_count) ??
+          numVal((backendMission as { pause_count?: unknown } | null)?.pause_count),
+        pauseReasons: Array.isArray(report.pause_reasons)
+          ? report.pause_reasons.filter(
+              (r): r is string => typeof r === "string" && r.trim().length > 0,
+            )
+          : Array.isArray((backendMission as { pause_reasons?: unknown } | null)?.pause_reasons)
+            ? ((backendMission as { pause_reasons: unknown[] }).pause_reasons.filter(
+                (r): r is string => typeof r === "string" && r.trim().length > 0,
+              ))
+            : null,
+        rcUsed:
+          boolVal(report.rc_used) === true ||
+          rcUsedCount > 0 ||
+          backendMission?.remote_state === "ON",
+        rcUsedCount,
+      },
+      counters,
+    );
   }, [backendMission, getReportForExport]);
 
   // Handle export completion - prompt user to clear logs or keep for review
@@ -4177,6 +4316,7 @@ export default function MissionReportScreen({
       setCurrentIndex(null);
       setMissionStartTime(null);
       setMissionEndTime(null);
+      resetFrontendRunCounters();
       setShowClearLogsDialog(false);
 
       showNotification(
@@ -5813,6 +5953,9 @@ export default function MissionReportScreen({
           remoteOfflinePreview={offlineRemotePreview}
           remoteCommand={remoteDrive.activeCommand}
           onToggleRemote={() => {
+            if (!remoteDrive.isRemoteOn) {
+              recordFrontendRcClick();
+            }
             void remoteDrive.toggleRemote(!remoteDrive.isRemoteOn);
           }}
           onDisableRemote={() => {

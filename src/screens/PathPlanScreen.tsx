@@ -15,6 +15,8 @@ import {
   ScrollView,
   TouchableOpacity,
   Text,
+  TextInput,
+  ActivityIndicator,
   InteractionManager,
 } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -115,12 +117,16 @@ import { useWaypointHistory } from "../hooks/pathplan/useWaypointHistory";
 import { useClearMission } from "../hooks/useClearMission";
 import {
   uploadMissionCsv,
+  uploadMissionFile,
+  DWG_MAX_UPLOAD_BYTES,
   getMissionStatus,
   getMissionHistory,
   restoreMission,
   MISSION_RESTORE_SUPPORTED,
+  type DwgUploadInfo,
   type MissionControlResponse,
 } from "../services/missionApi";
+import { ApiError } from "../services/apiError";
 import {
   importDXFAsEntities,
   importDXFAsWaypoints,
@@ -466,6 +472,18 @@ export default function PathPlanScreen({
   const [isAutoTrajectoryUpdating, setIsAutoTrajectoryUpdating] = useState(false);
   const [isRestoringMission, setIsRestoringMission] = useState(false);
   const [isImportingFile, setIsImportingFile] = useState(false);
+  const [isConvertingDwg, setIsConvertingDwg] = useState(false);
+  const [pendingDwgUpload, setPendingDwgUpload] = useState<{
+    asset: DocumentPicker.DocumentPickerAsset;
+    returnAfterSuccess: boolean;
+  } | null>(null);
+  const [dwgZoneInput, setDwgZoneInput] = useState("44N");
+  const [dwgZoneError, setDwgZoneError] = useState<string | null>(null);
+  const [dwgSummaryModal, setDwgSummaryModal] = useState<{
+    filename: string;
+    dwg: DwgUploadInfo;
+    returnAfterClose: boolean;
+  } | null>(null);
   const autoTrajectoryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Component mounted flag to prevent state updates after unmount
@@ -1797,6 +1815,7 @@ export default function PathPlanScreen({
     "waypoints",
     "csv",
     "dxf",
+    "dwg",
     "json",
     "kml",
   ];
@@ -2810,6 +2829,134 @@ export default function PathPlanScreen({
   // MissionContext already retains the local plan across tab changes. A new
   // backend path is requested only by an import, replacement, or user edit.
 
+  const submitDwgUpload = async (
+    asset: DocumentPicker.DocumentPickerAsset,
+    zone?: string,
+    returnAfterSuccess = returnToMissionAfterImport,
+  ): Promise<"success" | "needs_zone" | "failed"> => {
+    if (roverUploadBlockedReason) {
+      showPathPlanToast("error", "Connect Rover", roverUploadBlockedReason, 5000);
+      Alert.alert("Connect Rover", roverUploadBlockedReason);
+      return "failed";
+    }
+    if (typeof asset.size === "number" && asset.size > DWG_MAX_UPLOAD_BYTES) {
+      Alert.alert(
+        "Drawing Too Large",
+        "The selected .dwg file exceeds the 30 MB upload limit.",
+      );
+      return "failed";
+    }
+
+    isUploadingRef.current = true;
+    setIsConvertingDwg(true);
+    setDwgZoneError(null);
+
+    try {
+      const extension = missionExtensionRef.current;
+      const response = await uploadMissionFile({
+        file: asset,
+        zone,
+        extensionMode: extension.enabled ? "ENABLE" : "DISABLE",
+        dummyPointDistanceM: extension.enabled ? extension.distanceM : undefined,
+        triggerDistanceM: extension.enabled ? extension.triggerDistanceM : undefined,
+      });
+
+      if (!response.success) {
+        throw new Error(response.message || "The rover refused the drawing.");
+      }
+
+      invalidateForUpload();
+      await refreshNow().catch((refreshError) =>
+        console.warn("[PathPlan] Mission status refresh after DWG upload failed:", refreshError),
+      );
+
+      if (!mountedRef.current) return "success";
+
+      setPendingDwgUpload(null);
+      if (response.dwg) {
+        setDwgSummaryModal({
+          filename:
+            response.upload?.filename ||
+            response.upload?.active_filename ||
+            asset.name.replace(/\.dwg$/i, ".csv"),
+          dwg: response.dwg,
+          returnAfterClose: returnAfterSuccess,
+        });
+      } else {
+        showPathPlanToast("success", "Mission Ready", response.message || "Drawing uploaded.", 4000);
+        if (returnAfterSuccess) {
+          onMissionUploadSuccess?.();
+        }
+      }
+      return "success";
+    } catch (error) {
+      const apiErr = error instanceof ApiError ? error : null;
+      const reason = (apiErr?.reason ?? apiErr?.code ?? "").trim().toUpperCase();
+      const message =
+        error instanceof Error && error.message.trim()
+          ? error.message.trim()
+          : "The rover could not convert the drawing.";
+
+      if (reason === "ZONE_REQUIRED" || reason === "BAD_ZONE") {
+        setPendingDwgUpload({ asset, returnAfterSuccess });
+        setDwgZoneError(
+          reason === "BAD_ZONE"
+            ? message
+            : "Rover has no GNSS position. Select the UTM zone (1–60 + N/S) to place this drawing.",
+        );
+        return "needs_zone";
+      }
+
+      setPendingDwgUpload(null);
+
+      let title = "Drawing Upload Failed";
+      let displayMessage = message;
+      if (reason === "DWG_OFF") {
+        title = "Drawing Upload Disabled";
+        displayMessage = `${message}\n\nUpload a CSV mission instead.`;
+      } else if (reason === "DWG_TOOLS") {
+        title = "Converter Unavailable";
+        displayMessage = `${message}\n\nContact support to install the DWG converter on the rover.`;
+      } else if (reason === "DWG_BUSY") {
+        title = "Converter Busy";
+      } else if (reason === "DWG_TIMEOUT") {
+        title = "Conversion Timed Out";
+      } else if (reason === "DWG_REFUSED") {
+        title = "Drawing Refused";
+        displayMessage = `${message}\n\nThe drawing needs checking before upload.`;
+      }
+
+      Alert.alert(title, displayMessage);
+      return "failed";
+    } finally {
+      isUploadingRef.current = false;
+      if (mountedRef.current) {
+        setIsConvertingDwg(false);
+      }
+    }
+  };
+
+  const handleConfirmDwgZone = async () => {
+    if (!pendingDwgUpload) return;
+    const normalized = dwgZoneInput.trim().toUpperCase();
+    if (!/^([1-9]|[1-5][0-9]|60)[NS]$/.test(normalized)) {
+      setDwgZoneError("Enter a valid UTM zone: 1–60 followed by N or S (e.g. 44N).");
+      return;
+    }
+    const pending = pendingDwgUpload;
+    setPendingDwgUpload(null);
+    await submitDwgUpload(pending.asset, normalized, pending.returnAfterSuccess);
+  };
+
+  const handleCancelDwgZone = () => {
+    const pending = pendingDwgUpload;
+    setPendingDwgUpload(null);
+    setDwgZoneError(null);
+    if (pending?.returnAfterSuccess) {
+      onMissionUploadCancel?.();
+    }
+  };
+
   const handleRequestUpload = async () => {
     if (isRestoringMissionRef.current) {
       showPathPlanToast(
@@ -2837,6 +2984,7 @@ export default function PathPlanScreen({
     }
 
     let didUploadSuccessfully = false;
+    let awaitingDwgFollowup = false;
     isUploadingRef.current = true;
     setIsImportingFile(true);
     try {
@@ -2853,7 +3001,11 @@ export default function PathPlanScreen({
           "application/vnd.google-earth.kml+xml", // .kml
           "text/plain", // .waypoint, .waypoints
           "application/dxf", // .dxf (if registered)
-          "application/octet-stream", // fallback: .dxf, .waypoints, unknown
+          "application/acad", // .dwg
+          "application/x-acad", // .dwg
+          "application/dwg", // .dwg
+          "image/vnd.dwg", // .dwg
+          "application/octet-stream", // fallback: .dxf, .dwg, .waypoints, unknown
           "*/*", // broad fallback
         ],
       });
@@ -2890,6 +3042,7 @@ export default function PathPlanScreen({
       // Handle both old and new response formats
       let uri: string;
       let name: string;
+      let pickedAsset: DocumentPicker.DocumentPickerAsset;
 
       if (
         (res as any).assets &&
@@ -2900,6 +3053,7 @@ export default function PathPlanScreen({
         const asset = (res as any).assets[0];
         uri = asset.uri;
         name = asset.name || asset.uri.split("/").pop() || "waypoint.csv";
+        pickedAsset = { ...asset, uri, name };
         if (DEBUG_LOG)
           console.log("[PathPlan] Using new DocumentPicker format:", {
             uri,
@@ -2909,6 +3063,13 @@ export default function PathPlanScreen({
         // Old format with uri and name directly
         uri = (res as any).uri;
         name = (res as any).name;
+        pickedAsset = {
+          uri,
+          name,
+          mimeType: (res as any).mimeType,
+          size: (res as any).size,
+          lastModified: (res as any).lastModified ?? Date.now(),
+        };
         if (DEBUG_LOG)
           console.log("[PathPlan] Using old DocumentPicker format:", {
             uri,
@@ -2946,6 +3107,24 @@ export default function PathPlanScreen({
       // Check if component is still mounted before async file read
       if (!mountedRef.current) {
         console.warn("[PathPlan] Component unmounted during file selection");
+        return;
+      }
+
+      if (ext === "dwg") {
+        // Binary AutoCAD .dwg is uploaded directly to POST /api/mission/upload.
+        isUploadingRef.current = false;
+        setIsImportingFile(false);
+        const outcome = await submitDwgUpload(
+          pickedAsset,
+          undefined,
+          returnToMissionAfterImport,
+        );
+        if (outcome === "success") {
+          didUploadSuccessfully = true;
+          awaitingDwgFollowup = true;
+        } else if (outcome === "needs_zone") {
+          awaitingDwgFollowup = true;
+        }
         return;
       }
 
@@ -3120,7 +3299,7 @@ export default function PathPlanScreen({
         errorMessage.includes("extension")
       ) {
         userMessage +=
-          "\n\nSupported formats: .waypoint, .waypoints, .csv, .json, .kml, .dxf";
+          "\n\nSupported formats: .waypoint, .waypoints, .csv, .json, .kml, .dxf, .dwg";
       } else if (errorMessage.includes("empty")) {
         userMessage +=
           "\n\nThe file may be corrupted or in an unsupported format.";
@@ -3146,7 +3325,7 @@ export default function PathPlanScreen({
       isUploadingRef.current = false;
       if (mountedRef.current) setIsImportingFile(false);
       
-      if (returnToMissionAfterImport && !didUploadSuccessfully) {
+      if (returnToMissionAfterImport && !didUploadSuccessfully && !awaitingDwgFollowup) {
         onMissionUploadCancel?.();
       }
     }
@@ -3801,8 +3980,14 @@ export default function PathPlanScreen({
                   extensionOn={extensionDialogChoice.enabled}
                   extensionLabel={extensionPanelLabel}
                   onOpenExtension={() => setShowMissionExtensionDistanceDialog(true)}
-                  uploadBusy={isRestoringMission || isImportingFile}
-                  uploadBusyLabel={isRestoringMission ? "Preparing…" : "Opening…"}
+                  uploadBusy={isRestoringMission || isImportingFile || isConvertingDwg}
+                  uploadBusyLabel={
+                    isConvertingDwg
+                      ? "Converting drawing…"
+                      : isRestoringMission
+                        ? "Preparing…"
+                        : "Opening…"
+                  }
                   onClearMission={handleClearControllerMission}
                   clearEnabled={canClearControllerMission}
                   clearInProgress={isClearingControllerMission}
@@ -4847,6 +5032,166 @@ export default function PathPlanScreen({
         />
       )}
 
+      {/* DWG Conversion Busy Overlay */}
+      {isConvertingDwg && (
+        <View style={styles.progressOverlay}>
+          <View style={styles.progressCard}>
+            <ActivityIndicator size="large" color={colors.accent} style={{ marginBottom: 14 }} />
+            <Text style={styles.progressTitle}>Converting drawing…</Text>
+            <Text style={{ color: "#64748B", fontSize: 13, textAlign: "center" }}>
+              Converting pile layout to rover waypoints (up to 90 s).
+            </Text>
+          </View>
+        </View>
+      )}
+
+      {/* UTM Zone Selection Modal (ZONE_REQUIRED / BAD_ZONE) */}
+      <Modal
+        visible={pendingDwgUpload != null}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCancelDwgZone}
+      >
+        <View style={styles.dxfChoiceOverlay}>
+          <View style={styles.dxfChoiceCard}>
+            <View style={styles.dxfChoiceHeader}>
+              <View style={styles.dxfChoiceIcon}>
+                <MaterialCommunityIcons name="earth" size={20} color="#67E8F9" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.dxfChoiceTitle}>Select UTM Zone</Text>
+                <Text style={styles.dxfChoiceSubtitle} numberOfLines={1}>
+                  {pendingDwgUpload?.asset.name ?? "drawing.dwg"}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.dxfChoiceClose}
+                onPress={handleCancelDwgZone}
+                activeOpacity={0.7}
+              >
+                <MaterialCommunityIcons name="close" size={16} color="#94A3B8" />
+              </TouchableOpacity>
+            </View>
+
+            {dwgZoneError && (
+              <Text style={styles.dwgZoneErrorText}>{dwgZoneError}</Text>
+            )}
+
+            <View style={styles.dwgZonePresetRow}>
+              {["43N", "44N", "45N", "46N"].map((preset) => {
+                const active = dwgZoneInput.trim().toUpperCase() === preset;
+                return (
+                  <TouchableOpacity
+                    key={preset}
+                    style={[styles.dwgZonePresetBtn, active && styles.dwgZonePresetBtnActive]}
+                    onPress={() => {
+                      setDwgZoneInput(preset);
+                      setDwgZoneError(null);
+                    }}
+                    activeOpacity={0.75}
+                  >
+                    <Text
+                      style={[
+                        styles.dwgZonePresetText,
+                        active && styles.dwgZonePresetTextActive,
+                      ]}
+                    >
+                      {preset}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TextInput
+              style={styles.dwgZoneInput}
+              value={dwgZoneInput}
+              onChangeText={(text) => {
+                setDwgZoneInput(text.toUpperCase());
+                setDwgZoneError(null);
+              }}
+              placeholder="e.g. 44N (1–60 + N/S)"
+              placeholderTextColor="#64748B"
+              autoCapitalize="characters"
+              autoCorrect={false}
+              maxLength={4}
+            />
+
+            <View style={styles.dwgModalActions}>
+              <TouchableOpacity
+                style={styles.dwgModalCancelBtn}
+                onPress={handleCancelDwgZone}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.dwgModalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.dwgModalConfirmBtn}
+                onPress={() => void handleConfirmDwgZone()}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.dwgModalConfirmText}>Upload Drawing</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* DWG Conversion Summary Details Modal */}
+      <Modal
+        visible={dwgSummaryModal != null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          const modal = dwgSummaryModal;
+          setDwgSummaryModal(null);
+          if (modal?.returnAfterClose) onMissionUploadSuccess?.();
+        }}
+      >
+        <View style={styles.dxfChoiceOverlay}>
+          <View style={[styles.dxfChoiceCard, { maxWidth: 460 }]}>
+            <View style={styles.dxfChoiceHeader}>
+              <View style={styles.dxfChoiceIcon}>
+                <MaterialCommunityIcons name="file-cad" size={20} color="#67E8F9" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.dxfChoiceTitle}>Drawing Converted</Text>
+                <Text style={styles.dxfChoiceSubtitle} numberOfLines={1}>
+                  {dwgSummaryModal?.filename ?? "mission.csv"} · Zone{" "}
+                  {dwgSummaryModal?.dwg.zone ?? ""} (
+                  {dwgSummaryModal?.dwg.zone_source ?? ""}) ·{" "}
+                  {typeof dwgSummaryModal?.dwg.seconds === "number"
+                    ? `${dwgSummaryModal.dwg.seconds.toFixed(1)} s`
+                    : ""}
+                </Text>
+              </View>
+            </View>
+
+            <ScrollView style={styles.dwgSummaryBox}>
+              <Text selectable style={styles.dwgSummaryText}>
+                {dwgSummaryModal?.dwg.summary || "Conversion completed."}
+              </Text>
+            </ScrollView>
+
+            <View style={styles.dwgModalActions}>
+              <TouchableOpacity
+                style={styles.dwgModalConfirmBtn}
+                onPress={() => {
+                  const modal = dwgSummaryModal;
+                  setDwgSummaryModal(null);
+                  if (modal?.returnAfterClose) {
+                    onMissionUploadSuccess?.();
+                  }
+                }}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.dwgModalConfirmText}>Continue</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* Mission Upload Progress Modal */}
       {showUploadProgress && (
         <View style={styles.progressOverlay}>
@@ -5322,6 +5667,93 @@ const styles = StyleSheet.create({
     fontSize: 10,
     lineHeight: 14,
     marginTop: 3,
+  },
+  dwgZoneErrorText: {
+    color: "#FCA5A5",
+    fontSize: 12,
+    lineHeight: 17,
+    marginBottom: 10,
+  },
+  dwgZonePresetRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 10,
+  },
+  dwgZonePresetBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "rgba(148,163,184,0.3)",
+    alignItems: "center",
+    backgroundColor: "rgba(15,23,42,0.5)",
+  },
+  dwgZonePresetBtnActive: {
+    borderColor: "#67E8F9",
+    backgroundColor: "rgba(103,232,249,0.16)",
+  },
+  dwgZonePresetText: {
+    color: "#CBD5E1",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  dwgZonePresetTextActive: {
+    color: "#67E8F9",
+  },
+  dwgZoneInput: {
+    borderWidth: 1,
+    borderColor: "rgba(148,163,184,0.35)",
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    color: "#F8FAFC",
+    fontSize: 15,
+    fontFamily: "monospace",
+    backgroundColor: "rgba(15,23,42,0.65)",
+    marginBottom: 14,
+  },
+  dwgSummaryBox: {
+    maxHeight: 200,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "rgba(148,163,184,0.25)",
+    backgroundColor: "rgba(15,23,42,0.7)",
+    padding: 12,
+    marginBottom: 14,
+  },
+  dwgSummaryText: {
+    color: "#E2E8F0",
+    fontSize: 12,
+    lineHeight: 18,
+    fontFamily: "monospace",
+  },
+  dwgModalActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 10,
+  },
+  dwgModalCancelBtn: {
+    paddingVertical: 9,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "rgba(148,163,184,0.3)",
+  },
+  dwgModalCancelText: {
+    color: "#CBD5E1",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  dwgModalConfirmBtn: {
+    paddingVertical: 9,
+    paddingHorizontal: 18,
+    borderRadius: 8,
+    backgroundColor: "#0EA5E9",
+  },
+  dwgModalConfirmText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
   },
 });
 

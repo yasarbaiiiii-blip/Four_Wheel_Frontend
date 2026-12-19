@@ -18,6 +18,7 @@
 
 export class ApiError extends Error {
   readonly code?: string;
+  readonly reason?: string;
   readonly outcome?: string;
   readonly retry_safe?: boolean;
   readonly mission?: unknown;
@@ -33,6 +34,7 @@ export class ApiError extends Error {
 
     const extra = parseControlDetail(responseBody);
     this.code = extra.code;
+    this.reason = extra.reason;
     this.outcome = extra.outcome;
     this.retry_safe = extra.retry_safe;
     this.mission = extra.mission;
@@ -46,6 +48,7 @@ export class ApiError extends Error {
 
 function parseControlDetail(body: string | undefined): {
   code?: string;
+  reason?: string;
   outcome?: string;
   retry_safe?: boolean;
   mission?: unknown;
@@ -66,8 +69,20 @@ function parseControlDetail(body: string | undefined): {
       return {};
     }
 
+    const reason =
+      typeof detail.reason === "string"
+        ? detail.reason
+        : typeof parsed?.reason === "string"
+          ? parsed.reason
+          : undefined;
+    const code =
+      typeof detail.code === "string"
+        ? detail.code
+        : reason;
+
     return {
-      code: typeof detail.code === "string" ? detail.code : undefined,
+      code,
+      reason,
       outcome:
         typeof detail.outcome === "string" ? detail.outcome : undefined,
       retry_safe:
