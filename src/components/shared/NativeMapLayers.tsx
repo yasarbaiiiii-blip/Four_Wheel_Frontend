@@ -12,6 +12,8 @@ interface NativeMapLayerProps {
   variant?: "mission" | "authoring";
   /** Native map layer that this layer group must render above. */
   aboveLayerID?: string;
+  /** Disable native target ring when a richer RN MarkerView overlay draws it. */
+  showTargetCircle?: boolean;
   tolerance?: ShapeSourceProps["tolerance"];
   maxZoomLevel?: ShapeSourceProps["maxZoomLevel"];
   onPress?: (event: any) => void;
@@ -95,8 +97,7 @@ const zoomRadius = (z12: number, z16: number, z19: number, z22: number): any => 
 const MISSION_POINT_GLOW_STYLE: React.ComponentProps<typeof CircleLayer>["style"] = {
   circleRadius: zoomRadius(11, 13.5, 16.5, 19.5),
   circleColor: "#38BDF8",
-  circleOpacity: 0.35,
-  circleBlur: 0.8,
+  circleOpacity: 0,
 };
 
 const AUTHORING_POINT_STYLE: React.ComponentProps<typeof CircleLayer>["style"] = {
@@ -150,7 +151,7 @@ export const NativeTrajectoryLayer = memo(function NativeTrajectoryLayer({
   const isFinishedGreen = settings.finishedLine === "solid-green";
   const isFinishedGrey = settings.finishedLine === "faded-grey";
 
-  // Unfinished line styling parameters
+  // Unfinished line styling parameters (matches AppearanceSettingsCard preview)
   const unfinColor =
     settings.unfinishedColor === "grey"
       ? "#94A3B8"
@@ -159,23 +160,37 @@ export const NativeTrajectoryLayer = memo(function NativeTrajectoryLayer({
         : "#38BDF8";
   const unfinDash =
     settings.unfinishedType === "dashed"
-      ? [3, 2]
+      ? [2.5, 1.5]
       : settings.unfinishedType === "dots"
-        ? [1, 2]
+        ? [0.5, 2]
         : undefined;
 
   const layers: React.ReactElement[] = [];
 
   if (showRibbon) {
+    // Match preview: green solid ribbon on finished leg, muted dashed grey on unfinished leg.
     layers.push(
       <LineLayer
-        key={`${layerId}-ribbon`}
-        id={`${layerId}-ribbon`}
-        filter={LINE_FILTER}
+        key={`${layerId}-ribbon-fin`}
+        id={`${layerId}-ribbon-fin`}
+        filter={FINISHED_LINE_FILTER}
         style={{
           lineColor: "#10B981",
-          lineWidth: zoomWidth(18, 28, 38, 48),
-          lineOpacity: 0.16,
+          lineWidth: zoomWidth(16, 24, 34, 44),
+          lineOpacity: 0.22,
+          lineCap: "round",
+          lineJoin: "round",
+        }}
+      />,
+      <LineLayer
+        key={`${layerId}-ribbon-unfin`}
+        id={`${layerId}-ribbon-unfin`}
+        filter={UNFINISHED_LINE_FILTER}
+        style={{
+          lineColor: "#94A3B8",
+          lineWidth: zoomWidth(16, 24, 34, 44),
+          lineOpacity: 0.12,
+          lineDasharray: [1, 1],
           lineCap: "round",
           lineJoin: "round",
         }}
@@ -183,27 +198,15 @@ export const NativeTrajectoryLayer = memo(function NativeTrajectoryLayer({
     );
   }
 
+  // Unfinished line (crisp stroke matching Settings preview — no heavy glow muddying dashes/dots).
   layers.push(
-    <LineLayer
-      key={`${layerId}-unfin-glow`}
-      id={`${layerId}-unfin-glow`}
-      filter={UNFINISHED_LINE_FILTER}
-      style={{
-        lineColor: unfinColor,
-        lineWidth: zoomWidth(7, 12, 16, 20),
-        lineOpacity: 0.32,
-        lineBlur: 4,
-        lineCap: "round",
-        lineJoin: "round",
-      }}
-    />,
     <LineLayer
       key={`${layerId}-unfin-body`}
       id={`${layerId}-unfin-body`}
       filter={UNFINISHED_LINE_FILTER}
       style={{
         lineColor: unfinColor,
-        lineWidth: zoomWidth(3, 4.5, 6, 7.5),
+        lineWidth: zoomWidth(2.6, 3.6, 5, 6.2),
         lineDasharray: unfinDash,
         lineCap: "round",
         lineJoin: "round",
@@ -211,6 +214,7 @@ export const NativeTrajectoryLayer = memo(function NativeTrajectoryLayer({
     />,
   );
 
+  // Finished line (matches AppearanceSettingsCard preview exactly).
   if (isFinishedDotted) {
     layers.push(
       <LineLayer
@@ -219,8 +223,8 @@ export const NativeTrajectoryLayer = memo(function NativeTrajectoryLayer({
         filter={FINISHED_LINE_FILTER}
         style={{
           lineColor: "#1475EE",
-          lineWidth: zoomWidth(2.5, 4, 6, 7.5),
-          lineDasharray: [1, 2],
+          lineWidth: zoomWidth(2.6, 3.8, 5.2, 6.5),
+          lineDasharray: [0.5, 2],
           lineCap: "round",
           lineJoin: "round",
         }}
@@ -229,23 +233,12 @@ export const NativeTrajectoryLayer = memo(function NativeTrajectoryLayer({
   } else if (isFinishedBlue) {
     layers.push(
       <LineLayer
-        key={`${layerId}-fin-edge`}
-        id={`${layerId}-fin-edge`}
-        filter={FINISHED_LINE_FILTER}
-        style={{
-          lineColor: "#0C4EA3",
-          lineWidth: zoomWidth(5, 8, 11, 13),
-          lineCap: "round",
-          lineJoin: "round",
-        }}
-      />,
-      <LineLayer
         key={`${layerId}-fin-body`}
         id={`${layerId}-fin-body`}
         filter={FINISHED_LINE_FILTER}
         style={{
           lineColor: "#1475EE",
-          lineWidth: zoomWidth(3.5, 5.5, 7.5, 9),
+          lineWidth: zoomWidth(3.4, 4.8, 6.5, 8),
           lineCap: "round",
           lineJoin: "round",
         }}
@@ -254,23 +247,12 @@ export const NativeTrajectoryLayer = memo(function NativeTrajectoryLayer({
   } else if (isFinishedGreen) {
     layers.push(
       <LineLayer
-        key={`${layerId}-fin-edge`}
-        id={`${layerId}-fin-edge`}
-        filter={FINISHED_LINE_FILTER}
-        style={{
-          lineColor: "#064E3B",
-          lineWidth: zoomWidth(5, 8, 11, 13),
-          lineCap: "round",
-          lineJoin: "round",
-        }}
-      />,
-      <LineLayer
         key={`${layerId}-fin-body`}
         id={`${layerId}-fin-body`}
         filter={FINISHED_LINE_FILTER}
         style={{
           lineColor: "#16B980",
-          lineWidth: zoomWidth(3.5, 5.5, 7.5, 9),
+          lineWidth: zoomWidth(3.4, 4.8, 6.5, 8),
           lineCap: "round",
           lineJoin: "round",
         }}
@@ -284,7 +266,7 @@ export const NativeTrajectoryLayer = memo(function NativeTrajectoryLayer({
         filter={FINISHED_LINE_FILTER}
         style={{
           lineColor: "#64748B",
-          lineWidth: zoomWidth(2.5, 4, 5.5, 6.5),
+          lineWidth: zoomWidth(3.2, 4.5, 6, 7.5),
           lineOpacity: 0.45,
           lineCap: "round",
           lineJoin: "round",
@@ -293,26 +275,18 @@ export const NativeTrajectoryLayer = memo(function NativeTrajectoryLayer({
     );
   }
 
-  // Anchor line layer: Mapbox GL Native Android requires aboveLayerID to point to a layer
-  // that exists in the style. Consumers (FieldMapHost, MissionMapNative, PathPlanMapNative)
-  // anchor their waypoint layers above `${layerId}-centre`. This layer is guaranteed to exist.
+  // Invisible anchor line layer: Mapbox GL Native Android requires aboveLayerID to point
+  // to a layer that exists in the style. Keeping opacity 0 preserves the anchor contract
+  // without painting a solid stroke over dashed/dotted trajectory segments.
   layers.push(
     <LineLayer
       key={`${layerId}-centre`}
       id={`${layerId}-centre`}
       filter={LINE_FILTER}
       style={{
-        lineColor: isFinishedBlue
-          ? "#93C5FD"
-          : isFinishedGreen
-            ? "#A7F3D0"
-            : isFinishedDotted
-              ? "#1475EE"
-              : "#64748B",
-        lineWidth: zoomWidth(1, 1.5, 2, 2.4),
-        lineOpacity: isFinishedBlue || isFinishedGreen ? 0.95 : 0.4,
-        lineCap: "round",
-        lineJoin: "round",
+        lineColor: "#000000",
+        lineWidth: 0,
+        lineOpacity: 0,
       }}
     />,
   );
@@ -335,6 +309,7 @@ export const NativeWaypointLayer = memo(function NativeWaypointLayer({
   shape,
   variant = "mission",
   aboveLayerID,
+  showTargetCircle: showTargetCircleProp = true,
   tolerance,
   maxZoomLevel,
   onPress,
@@ -344,23 +319,63 @@ export const NativeWaypointLayer = memo(function NativeWaypointLayer({
 
   const doneColor =
     settings.finishedPoints === "blue" ? "#1475EE" : "#16B980";
-  const pendingColor =
+  const pendingStrokeColor =
     settings.unfinishedPoints === "blue" ? "#38BDF8" : "#64748B";
+  const pendingTextColor =
+    settings.unfinishedPoints === "blue" ? "#38BDF8" : "#94A3B8";
 
-  const dynamicPointColor: any = [
+  // Match AppearanceSettingsCard preview: filled done dots, dark active/pending cores,
+  // while keeping failed (red) and skipped (slate) clearly distinct.
+  const dynamicPointStroke: any = [
     "case",
     ["==", ["get", "failed"], 1], POINT_FAILED,
     ["==", ["get", "skipped"], 1], POINT_SKIPPED,
     ["==", ["get", "completed"], 1], doneColor,
     ["==", ["get", "active"], 1], "#1475EE",
-    pendingColor,
+    pendingStrokeColor,
+  ];
+
+  const dynamicPointFill: any = [
+    "case",
+    ["==", ["get", "failed"], 1], "#3F1515",
+    ["==", ["get", "skipped"], 1], "#1E293B",
+    ["==", ["get", "completed"], 1], doneColor,
+    ["==", ["get", "active"], 1], "#0E2442",
+    "#0D192E",
+  ];
+
+  const dynamicPointTextColor: any = [
+    "case",
+    ["==", ["get", "failed"], 1], "#FCA5A5",
+    ["==", ["get", "skipped"], 1], "#CBD5E1",
+    ["==", ["get", "completed"], 1], "#FFFFFF",
+    ["==", ["get", "active"], 1], "#38BDF8",
+    pendingTextColor,
+  ];
+
+  const dynamicPointStrokeWidth: any = [
+    "case",
+    ["==", ["get", "active"], 1], 2.4,
+    1.8,
   ];
 
   const missionPointStyle: React.ComponentProps<typeof CircleLayer>["style"] = {
     circleRadius: zoomRadius(7.5, 9.5, 11.5, 13.5),
-    circleColor: "#FFFFFF",
-    circleStrokeColor: dynamicPointColor,
-    circleStrokeWidth: 2,
+    circleColor: dynamicPointFill,
+    circleStrokeColor: dynamicPointStroke,
+    circleStrokeWidth: dynamicPointStrokeWidth,
+  };
+
+  const missionWaypointLabelStyle: React.ComponentProps<typeof SymbolLayer>["style"] = {
+    textField: "{sequence}",
+    textSize: ["interpolate", ["linear"], ["zoom"], 12, 7.5, 16, 9, 19, 10.5, 22, 12],
+    textColor: dynamicPointTextColor,
+    textHaloColor: "rgba(0, 0, 0, 0)",
+    textHaloWidth: 0,
+    textOffset: [0, 0],
+    textAnchor: "center",
+    textAllowOverlap: true,
+    textIgnorePlacement: true,
   };
 
   const waypointLabelStyle: React.ComponentProps<typeof SymbolLayer>["style"] = {
@@ -376,7 +391,8 @@ export const NativeWaypointLayer = memo(function NativeWaypointLayer({
     textIgnorePlacement: true,
   };
 
-  const showTargetCircle = !authoring && settings.targetCircle !== "off";
+  const showTargetCircle =
+    !authoring && showTargetCircleProp && settings.targetCircle !== "off";
 
   const layers: React.ReactElement[] = [];
 
@@ -392,31 +408,69 @@ export const NativeWaypointLayer = memo(function NativeWaypointLayer({
   let pointAnchor = `${layerId}-glow`;
 
   if (showTargetCircle) {
+    const outerStyle: React.ComponentProps<typeof CircleLayer>["style"] =
+      settings.targetCircle === "precision-circle"
+        ? {
+            circleRadius: zoomRadius(16.5, 20.5, 25, 29.5),
+            circleColor: "rgba(20, 117, 238, 0.08)",
+            circleStrokeColor: "#1475EE",
+            circleStrokeWidth: 1.6,
+            circleOpacity: 0.85,
+          }
+        : settings.targetCircle === "glow-halo"
+          ? {
+              circleRadius: zoomRadius(18, 22.5, 27.5, 32.5),
+              circleColor: "rgba(20, 117, 238, 0.22)",
+              circleStrokeColor: "#1475EE",
+              circleStrokeWidth: 1.5,
+              circleBlur: 0.15,
+            }
+          : {
+              // pulse-ring
+              circleRadius: zoomRadius(14.5, 18, 22, 26),
+              circleColor: "transparent",
+              circleStrokeColor: "#1475EE",
+              circleStrokeWidth: 1.8,
+              circleOpacity: 0.95,
+            };
+
+    const innerStyle: React.ComponentProps<typeof CircleLayer>["style"] =
+      settings.targetCircle === "precision-circle"
+        ? {
+            circleRadius: zoomRadius(10.5, 13.5, 16.5, 19.5),
+            circleColor: "transparent",
+            circleStrokeColor: "#38BDF8",
+            circleStrokeWidth: 1.2,
+          }
+        : settings.targetCircle === "glow-halo"
+          ? {
+              circleRadius: zoomRadius(12, 15, 18.5, 22),
+              circleColor: "rgba(56, 189, 248, 0.15)",
+              circleStrokeColor: "#38BDF8",
+              circleStrokeWidth: 1.2,
+            }
+          : {
+              // pulse-ring
+              circleRadius: zoomRadius(10.5, 13.5, 16.5, 19.5),
+              circleColor: "rgba(20, 117, 238, 0.15)",
+              circleStrokeColor: "#38BDF8",
+              circleStrokeWidth: 1.2,
+            };
+
     layers.push(
       <CircleLayer
         key={`${layerId}-target-outer`}
         id={`${layerId}-target-outer`}
         aboveLayerID={`${layerId}-glow`}
         filter={ACTIVE_POINT_FILTER}
-        style={{
-          circleRadius: zoomRadius(14, 17, 21, 25),
-          circleColor: "transparent",
-          circleStrokeColor: "#1475EE",
-          circleStrokeWidth: 1.8,
-          circleOpacity: 0.85,
-        }}
+        style={outerStyle}
       />,
       <CircleLayer
         key={`${layerId}-target-inner`}
         id={`${layerId}-target-inner`}
         aboveLayerID={`${layerId}-target-outer`}
         filter={ACTIVE_POINT_FILTER}
-        style={{
-          circleRadius: zoomRadius(10, 12.5, 15.5, 18.5),
-          circleColor: "rgba(20, 117, 238, 0.14)",
-          circleStrokeColor: "#38BDF8",
-          circleStrokeWidth: 1.2,
-        }}
+        style={innerStyle}
       />,
     );
     pointAnchor = `${layerId}-target-inner`;
@@ -433,7 +487,7 @@ export const NativeWaypointLayer = memo(function NativeWaypointLayer({
       key={`${layerId}-sequence`}
       id={`${layerId}-sequence`}
       aboveLayerID={layerId}
-      style={waypointLabelStyle}
+      style={authoring ? waypointLabelStyle : missionWaypointLabelStyle}
     />,
   );
 

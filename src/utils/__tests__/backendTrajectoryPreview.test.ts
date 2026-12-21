@@ -1162,3 +1162,41 @@ describe("pending vs invalid display contract", () => {
     })).toBe(invalid);
   });
 });
+
+describe("buildBackendTrajectoryCollection finished/unfinished split", () => {
+  const line = [
+    { latitude: 13.0000, longitude: 80.0000 },
+    { latitude: 13.0001, longitude: 80.0000 },
+    { latitude: 13.0002, longitude: 80.0000 },
+    { latitude: 13.0003, longitude: 80.0000 },
+    { latitude: 13.0004, longitude: 80.0000 },
+  ];
+
+  test("splits at nearest splitCoordinate into finished and unfinished features", () => {
+    const collection = buildBackendTrajectoryCollection(line, {
+      splitCoordinate: [80.0000, 13.0002],
+      activeWaypointIndex: 3,
+      totalWaypoints: 5,
+      completedCount: 2,
+    });
+    const fin = collection?.features.find((f) => f.properties.lineStatus === "finished");
+    const unfin = collection?.features.find((f) => f.properties.lineStatus === "unfinished");
+    expect(fin?.geometry.type).toBe("LineString");
+    expect(unfin?.geometry.type).toBe("LineString");
+    if (fin?.geometry.type === "LineString" && unfin?.geometry.type === "LineString") {
+      expect(fin.geometry.coordinates).toHaveLength(3);
+      expect(unfin.geometry.coordinates).toHaveLength(3);
+      expect(fin.geometry.coordinates[2]).toEqual([80.0000, 13.0002]);
+      expect(unfin.geometry.coordinates[0]).toEqual([80.0000, 13.0002]);
+    }
+  });
+
+  test("marks entire route finished when completedCount reaches totalWaypoints", () => {
+    const collection = buildBackendTrajectoryCollection(line, {
+      activeWaypointIndex: null,
+      totalWaypoints: 5,
+      completedCount: 5,
+    });
+    expect(collection?.features.map((f) => f.properties.lineStatus)).toEqual(["finished"]);
+  });
+});

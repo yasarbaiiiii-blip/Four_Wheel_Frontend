@@ -78,6 +78,18 @@ jest.mock("../TrajectoryStatusBanner", () => ({ TrajectoryStatusBanner: () => nu
 jest.mock("../OfflineMapStatusBadge", () => ({ OfflineMapStatusBadge: () => null }));
 jest.mock("@expo/vector-icons", () => ({ MaterialCommunityIcons: "MaterialCommunityIcons" }));
 
+let mockAppearanceSettings = {
+  finishedLine: "dotted-blueprint",
+  unfinishedType: "dashed",
+  unfinishedColor: "cyan",
+  finishedPoints: "blue",
+  unfinishedPoints: "grey",
+  rtkRibbon: "off",
+  targetCircle: "pulse-ring",
+};
+jest.mock("../../../context/TrajectoryAppearanceContext", () => ({
+  useTrajectoryAppearance: () => ({ settings: mockAppearanceSettings }),
+}));
 import { FieldMapHost } from "../FieldMapHost";
 import { NativeTrajectoryLayer, NativeWaypointLayer } from "../NativeMapLayers";
 
@@ -111,6 +123,15 @@ afterAll(() => {
 beforeEach(() => {
   jest.useFakeTimers();
   mockSerializeShape.mockClear();
+  mockAppearanceSettings = {
+    finishedLine: "dotted-blueprint",
+    unfinishedType: "dashed",
+    unfinishedColor: "cyan",
+    finishedPoints: "blue",
+    unfinishedPoints: "grey",
+    rtkRibbon: "off",
+    targetCircle: "pulse-ring",
+  };
   mockPreview = {
     ...EMPTY_TRAJECTORY_PREVIEW,
     phase: "ready",
@@ -166,17 +187,19 @@ test("rover telemetry and preview metadata do not reserialize unchanged mission 
 
   mockSnapshot = { ...mockSnapshot, statusMap: { 1: { status: "completed" } }, activeWaypointIndex: 1 };
   act(() => { renderer!.update(fieldMap(21)); });
-  expect(mockSerializeShape).toHaveBeenCalledTimes(3);
-  expect(mockSerializeShape.mock.calls[2][0]).toBe("field-points");
-  const waypointShape = mockSerializeShape.mock.calls[2][1] as any;
+  // Advancing activeWaypointIndex intentionally updates both trajectory split and points.
+  expect(mockSerializeShape).toHaveBeenCalledTimes(4);
+  expect(mockSerializeShape.mock.calls[2][0]).toBe("field-trajectory");
+  expect(mockSerializeShape.mock.calls[3][0]).toBe("field-points");
+  const waypointShape = mockSerializeShape.mock.calls[3][1] as any;
   expect(waypointShape.features[0].properties.completed).toBe(1);
   expect(waypointShape.features[1].properties.active).toBe(1);
   expect(waypointShape.features[1].properties.sequence).toBe(2);
 
   mockPreview = { ...mockPreview, points: [...mockPreview.points, { latitude: 13.2, longitude: 80.3 }] };
   act(() => { renderer!.update(fieldMap(22)); });
-  expect(mockSerializeShape).toHaveBeenCalledTimes(4);
-  expect(mockSerializeShape.mock.calls[3][0]).toBe("field-trajectory");
+  expect(mockSerializeShape).toHaveBeenCalledTimes(5);
+  expect(mockSerializeShape.mock.calls[4][0]).toBe("field-trajectory");
 
   mockPreview = { ...mockPreview, phase: "idle" };
   act(() => { renderer!.update(fieldMap(23)); });
@@ -184,8 +207,8 @@ test("rover telemetry and preview metadata do not reserialize unchanged mission 
   expect(renderer!.root.findAllByType("ShapeSource").map((node: any) => node.props.id)).toEqual(["field-points"]);
   // Removing the route also removes the points' native above-layer anchor,
   // so Mapbox receives one intentional point-layer refresh.
-  expect(mockSerializeShape).toHaveBeenCalledTimes(5);
-  expect(mockSerializeShape.mock.calls[4][0]).toBe("field-points");
+  expect(mockSerializeShape).toHaveBeenCalledTimes(6);
+  expect(mockSerializeShape.mock.calls[5][0]).toBe("field-points");
 });
 
 test("authoring layers retain their source options and visual styles", () => {
@@ -267,6 +290,8 @@ test("mission trajectory layer always exports an anchor with id `${layerId}-cent
   const lines = testRenderer!.root.findAllByType("LineLayer");
   const lineIds = lines.map((l: any) => l.props.id);
   expect(lineIds).toContain("generated-trajectory-line-centre");
+  const centre = lines.find((l: any) => l.props.id === "generated-trajectory-line-centre");
+  expect(centre?.props.style.lineOpacity).toBe(0);
 
   const circles = testRenderer!.root.findAllByType("CircleLayer");
   const glow = circles.find((c: any) => c.props.id === "mission-points-layer-glow");
@@ -279,4 +304,92 @@ test("mission trajectory layer always exports an anchor with id `${layerId}-cent
   expect(symbol.props.style.textField).toBe("{sequence}");
 
   act(() => testRenderer!.unmount());
+});
+
+test("rtk ribbon splits finished and unfinished layers and targetCircle styles differ", () => {
+  const shape = { type: "FeatureCollection" as const, features: [] };
+  const renderPair = (overrides: Partial<typeof mockAppearanceSettings>) => {
+    mockAppearanceSettings = { ...mockAppearanceSettings, ...overrides };
+    let r!: ReturnType<typeof TestRenderer.create>;
+    act(() => {
+      r = TestRenderer.create(
+        <>
+          <NativeTrajectoryLayer sourceId="traj" layerId="traj-line" shape={shape} variant="mission" />
+          <NativeWaypointLayer sourceId="pts" layerId="pts-layer" shape={shape} variant="mission" />
+        </>
+      );
+    });
+    return r;
+  };
+
+  const pulseTree = renderPair({ rtkRibbon: "on", targetCircle: "pulse-ring" });
+  const lines = pulseTree.root.findAllByType("LineLayer");
+  const ribbonFin = lines.find((l: any) => l.props.id === "traj-line-ribbon-fin");
+  const ribbonUnfin = lines.find((l: any) => l.props.id === "traj-line-ribbon-unfin");
+  expect(ribbonFin?.props.style.lineColor).toBe("#10B981");
+  expect(ribbonUnfin?.props.style.lineColor).toBe("#94A3B8");
+  expect(ribbonUnfin?.props.style.lineDasharray).toEqual([1, 1]);
+  expect(
+    pulseTree.root.findAllByType("CircleLayer").find((c: any) => c.props.id === "pts-layer-target-outer")?.props.style.circleColor
+  ).toBe("transparent");
+  act(() => pulseTree.unmount());
+
+  const precTree = renderPair({ targetCircle: "precision-circle" });
+  expect(
+    precTree.root.findAllByType("CircleLayer").find((c: any) => c.props.id === "pts-layer-target-outer")?.props.style.circleColor
+  ).toBe("rgba(20, 117, 238, 0.08)");
+  act(() => precTree.unmount());
+
+  const glowTree = renderPair({ targetCircle: "glow-halo" });
+  expect(
+    glowTree.root.findAllByType("CircleLayer").find((c: any) => c.props.id === "pts-layer-target-outer")?.props.style.circleColor
+  ).toBe("rgba(20, 117, 238, 0.22)");
+  act(() => glowTree.unmount());
+
+  const offTree = renderPair({ targetCircle: "off" });
+  expect(
+    offTree.root.findAllByType("CircleLayer").find((c: any) => c.props.id === "pts-layer-target-outer")
+  ).toBeUndefined();
+  act(() => offTree.unmount());
+});
+
+test("FieldMapHost MarkerView overlay honors finishedPoints/unfinishedPoints and suppresses duplicate native ring", () => {
+  mockSnapshot = {
+    waypoints: [
+      { sn: 1, lat: 13.1, lon: 80.2 },
+      { sn: 2, lat: 13.1001, lon: 80.2001 },
+      { sn: 3, lat: 13.1002, lon: 80.2002 },
+    ],
+    statusMap: { 1: { status: "completed" } },
+    activeWaypointIndex: 1,
+  };
+  mockAppearanceSettings = {
+    ...mockAppearanceSettings,
+    finishedPoints: "blue",
+    unfinishedPoints: "grey",
+    targetCircle: "precision-circle",
+  };
+  act(() => { renderer = TestRenderer.create(fieldMap(0)); });
+
+  // Trajectory GeoJSON splits at WP 1 (completed).
+  const trajCall = mockSerializeShape.mock.calls.find(([id]) => id === "field-trajectory");
+  const lineStatuses = (trajCall?.[1] as any)?.features?.map((f: any) => f.properties.lineStatus);
+  expect(lineStatuses).toContain("unfinished");
+
+  // Native target ring is disabled while MarkerView draws the richer precision-circle overlay.
+  const nativeTarget = renderer!.root.findAllByType("CircleLayer").find((c: any) => c.props.id === "field-points-layer-target-outer");
+  expect(nativeTarget).toBeUndefined();
+
+  // Completed dot #1 is filled blue (#1475EE), pending dot #3 has grey border (#64748B).
+  const views = renderer!.root.findAllByType("View");
+  const hasFilledBlueDone = views.some((v: any) => {
+    const s = Array.isArray(v.props.style) ? Object.assign({}, ...v.props.style.filter(Boolean)) : v.props.style;
+    return s?.backgroundColor === "#1475EE" && s?.borderColor === "#1475EE";
+  });
+  const hasGreyPending = views.some((v: any) => {
+    const s = Array.isArray(v.props.style) ? Object.assign({}, ...v.props.style.filter(Boolean)) : v.props.style;
+    return s?.borderColor === "#64748B" && s?.backgroundColor === "#0D192E";
+  });
+  expect(hasFilledBlueDone).toBe(true);
+  expect(hasGreyPending).toBe(true);
 });

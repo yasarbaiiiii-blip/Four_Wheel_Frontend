@@ -366,12 +366,44 @@ const MissionMapNativeBase: React.FC<Props> = ({
     };
   }, [waypoints, statusMap, activeWaypointIndex]);
 
+  const trajectorySplit = useMemo(() => {
+    const totalWaypoints = waypoints.length;
+    let completedCount = 0;
+    for (let i = 0; i < totalWaypoints; i += 1) {
+      const wp: any = waypoints[i];
+      const sn = typeof wp.sn === "number" ? wp.sn : i + 1;
+      const st = statusMap?.[sn]?.status;
+      if (st === "completed" || st === "skipped") completedCount += 1;
+    }
+    let splitCoordinate: [number, number] | null = null;
+    if (
+      completedCount < totalWaypoints &&
+      typeof activeWaypointIndex === "number" &&
+      activeWaypointIndex > 0 &&
+      activeWaypointIndex <= totalWaypoints
+    ) {
+      const prevWp: any = waypoints[activeWaypointIndex - 1];
+      const prevLat = Number(prevWp?.lat ?? prevWp?.latitude);
+      const prevLon = Number(prevWp?.lon ?? prevWp?.lng ?? prevWp?.longitude);
+      if (isValidLngLat(prevLon, prevLat)) {
+        splitCoordinate = [prevLon, prevLat];
+      }
+    }
+    return { totalWaypoints, completedCount, splitCoordinate };
+  }, [waypoints, statusMap, activeWaypointIndex]);
+
   const showTrajectory = !authoringChanged && canDrawBackendLine(preview);
   const trajectoryCollection = useMemo(() => {
     if (extensionPreviewPath && extensionPreviewPath.length >= 2) return buildBackendTrajectoryCollection(extensionPreviewPath, BACKEND_LINE_RENDER);
     if (!showTrajectory) return null;
-    return buildBackendTrajectoryCollection(preview.points, BACKEND_LINE_RENDER);
-  }, [extensionPreviewPath, showTrajectory, preview.points]);
+    return buildBackendTrajectoryCollection(preview.points, {
+      ...BACKEND_LINE_RENDER,
+      activeWaypointIndex,
+      totalWaypoints: trajectorySplit.totalWaypoints,
+      completedCount: trajectorySplit.completedCount,
+      splitCoordinate: trajectorySplit.splitCoordinate,
+    });
+  }, [extensionPreviewPath, showTrajectory, preview.points, activeWaypointIndex, trajectorySplit]);
 
   const handleToggleMapStyle = useCallback(() => {
     if (usingFallback) return;

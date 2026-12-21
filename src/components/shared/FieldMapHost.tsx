@@ -39,6 +39,7 @@ import {
 } from "../../config/mapboxConfig";
 import { useBackendTrajectory } from "../../context/BackendTrajectoryContext";
 import { useFieldMap } from "../../context/FieldMapContext";
+import { useTrajectoryAppearance } from "../../context/TrajectoryAppearanceContext";
 import MissionContext from "../../context/MissionContext";
 import { useMissionProgressOverlayOptional } from "../../context/MissionProgressOverlayContext";
 import {
@@ -133,6 +134,7 @@ const FieldMapHostBase: React.FC = () => {
   const overlayCtx = useMissionProgressOverlayOptional();
   const isActivityScreenOpen = overlayCtx?.isActivityScreenOpen ?? false;
   const { preview, authoringChanged } = useBackendTrajectory();
+  const { settings: appearanceSettings } = useTrajectoryAppearance();
   const mapTelemetry = useLiveTelemetrySelector(
     selectMapTelemetry,
     shallowEqual,
@@ -493,6 +495,43 @@ const FieldMapHostBase: React.FC = () => {
     fallbackSnapshot.activeWaypointIndex,
   ]);
 
+  const trajectorySplit = useMemo(() => {
+    const totalWaypoints = effectiveWaypoints.length;
+    const statusMap = fallbackSnapshot.statusMap;
+    let completedCount = 0;
+    for (let i = 0; i < totalWaypoints; i += 1) {
+      const wp: any = effectiveWaypoints[i];
+      const sn = typeof wp.sn === "number" ? wp.sn : i + 1;
+      const st = statusMap?.[sn]?.status;
+      if (st === "completed" || st === "skipped") completedCount += 1;
+    }
+    const activeIdx = fallbackSnapshot.activeWaypointIndex;
+    let splitCoordinate: [number, number] | null = null;
+    if (
+      completedCount < totalWaypoints &&
+      typeof activeIdx === "number" &&
+      activeIdx > 0 &&
+      activeIdx <= totalWaypoints
+    ) {
+      const prevWp: any = effectiveWaypoints[activeIdx - 1];
+      const prevLat = Number(prevWp?.lat ?? prevWp?.latitude);
+      const prevLon = Number(prevWp?.lon ?? prevWp?.lng ?? prevWp?.longitude);
+      if (isValidLngLat(prevLon, prevLat)) {
+        splitCoordinate = [prevLon, prevLat];
+      }
+    }
+    return {
+      totalWaypoints,
+      completedCount,
+      activeWaypointIndex: activeIdx,
+      splitCoordinate,
+    };
+  }, [
+    effectiveWaypoints,
+    fallbackSnapshot.statusMap,
+    fallbackSnapshot.activeWaypointIndex,
+  ]);
+
   const isDraftTrajectory = Boolean(
     fallbackSnapshot.isDraft &&
       (fallbackSnapshot.trajectoryPoints?.length ??
@@ -516,13 +555,20 @@ const FieldMapHostBase: React.FC = () => {
       );
     }
     if (!showTrajectory) return null;
-    return buildBackendTrajectoryCollection(preview.points, BACKEND_LINE_RENDER);
+    return buildBackendTrajectoryCollection(preview.points, {
+      ...BACKEND_LINE_RENDER,
+      activeWaypointIndex: trajectorySplit.activeWaypointIndex,
+      totalWaypoints: trajectorySplit.totalWaypoints,
+      completedCount: trajectorySplit.completedCount,
+      splitCoordinate: trajectorySplit.splitCoordinate,
+    });
   }, [
     isDraftTrajectory,
     fallbackSnapshot.trajectoryPoints,
     fallbackSnapshot.waypoints,
     showTrajectory,
     preview.points,
+    trajectorySplit,
   ]);
 
   // When drafting/authoring, the real-time draft trajectory connects the draft
@@ -762,6 +808,10 @@ const FieldMapHostBase: React.FC = () => {
               shape={waypointCollection as any}
               aboveLayerID={visibleRouteCollection ? "field-trajectory-layer-centre" : undefined}
               variant={activeSurface === "marking" ? "authoring" : "mission"}
+              showTargetCircle={
+                waypointCollection.features.length > MAX_VISIBLE_WAYPOINT_OVERLAYS ||
+                isMovePointMode
+              }
               onPress={handleWaypointPress}
             />
           )}
@@ -839,15 +889,58 @@ const FieldMapHostBase: React.FC = () => {
               : waypointCollection.features.map((feature) => {
                   const { active, completed, skipped, failed, sequence } =
                     feature.properties;
-                  const borderColor = failed
-                    ? "#D94A42"
-                    : skipped
-                      ? "#8FA1BC"
-                      : completed
-                        ? "#16B980"
-                        : active
-                          ? "#1475EE"
-                          : "#1475EE";
+                  const isAuthoring = activeSurface === "marking";
+                  const doneColor =
+                    appearanceSettings.finishedPoints === "blue"
+                      ? "#1475EE"
+                      : "#16B980";
+                  const pendingStroke =
+                    appearanceSettings.unfinishedPoints === "blue"
+                      ? "#38BDF8"
+                      : "#64748B";
+                  const pendingText =
+                    appearanceSettings.unfinishedPoints === "blue"
+                      ? "#38BDF8"
+                      : "#94A3B8";
+
+                  const borderColor = isAuthoring
+                    ? "#1475EE"
+                    : failed
+                      ? "#D94A42"
+                      : skipped
+                        ? "#8FA1BC"
+                        : completed
+                          ? doneColor
+                          : active
+                            ? "#1475EE"
+                            : pendingStroke;
+                  const backgroundColor = isAuthoring
+                    ? "#FFFFFF"
+                    : failed
+                      ? "#3F1515"
+                      : skipped
+                        ? "#1E293B"
+                        : completed
+                          ? doneColor
+                          : active
+                            ? "#0E2442"
+                            : "#0D192E";
+                  const textColor = isAuthoring
+                    ? "#0F172A"
+                    : failed
+                      ? "#FCA5A5"
+                      : skipped
+                        ? "#CBD5E1"
+                        : completed
+                          ? "#FFFFFF"
+                          : active
+                            ? "#38BDF8"
+                            : pendingText;
+                  const showTargetRing =
+                    !isAuthoring &&
+                    Boolean(active) &&
+                    appearanceSettings.targetCircle !== "off";
+
                   return (
                     <MarkerView
                       key={`field-point-overlay-${feature.id}`}
@@ -858,13 +951,51 @@ const FieldMapHostBase: React.FC = () => {
                       allowOverlap
                       style={styles.waypointOverlayHost}
                     >
-                      <View
-                        pointerEvents="none"
-                        style={[styles.waypointOverlayCircle, { borderColor }]}
-                      >
-                        <Text style={styles.waypointOverlayText}>
-                          {String(sequence)}
-                        </Text>
+                      <View pointerEvents="none" style={styles.waypointOverlayWrap}>
+                        {showTargetRing &&
+                          appearanceSettings.targetCircle === "pulse-ring" && (
+                            <View style={styles.targetPulseOuter}>
+                              <View style={styles.targetPulseInner} />
+                              <View style={styles.targetTickTop} />
+                              <View style={styles.targetTickBottom} />
+                              <View style={styles.targetTickLeft} />
+                              <View style={styles.targetTickRight} />
+                            </View>
+                          )}
+                        {showTargetRing &&
+                          appearanceSettings.targetCircle ===
+                            "precision-circle" && (
+                            <View style={styles.targetPrecisionOuter}>
+                              <View style={styles.targetPrecisionInner} />
+                              <View style={styles.targetCrosshairH} />
+                              <View style={styles.targetCrosshairV} />
+                            </View>
+                          )}
+                        {showTargetRing &&
+                          appearanceSettings.targetCircle === "glow-halo" && (
+                            <View style={styles.targetGlowOuter}>
+                              <View style={styles.targetGlowInner} />
+                            </View>
+                          )}
+                        <View
+                          style={[
+                            styles.waypointOverlayCircle,
+                            {
+                              borderColor,
+                              backgroundColor,
+                              borderWidth: active ? 2.4 : 2,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.waypointOverlayText,
+                              { color: textColor },
+                            ]}
+                          >
+                            {String(sequence)}
+                          </Text>
+                        </View>
                       </View>
                     </MarkerView>
                   );
@@ -1100,6 +1231,109 @@ const styles = StyleSheet.create({
   waypointOverlayHost: {
     backgroundColor: "transparent",
   },
+  waypointOverlayWrap: {
+    width: 60,
+    height: 60,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  targetPulseOuter: {
+    position: "absolute",
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1.8,
+    borderColor: "#1475EE",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  targetPulseInner: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(20, 117, 238, 0.15)",
+    borderWidth: 1.2,
+    borderStyle: "dashed",
+    borderColor: "#38BDF8",
+  },
+  targetTickTop: {
+    position: "absolute",
+    top: -6,
+    width: 1.6,
+    height: 7,
+    backgroundColor: "#1475EE",
+  },
+  targetTickBottom: {
+    position: "absolute",
+    bottom: -6,
+    width: 1.6,
+    height: 7,
+    backgroundColor: "#1475EE",
+  },
+  targetTickLeft: {
+    position: "absolute",
+    left: -6,
+    width: 7,
+    height: 1.6,
+    backgroundColor: "#1475EE",
+  },
+  targetTickRight: {
+    position: "absolute",
+    right: -6,
+    width: 7,
+    height: 1.6,
+    backgroundColor: "#1475EE",
+  },
+  targetPrecisionOuter: {
+    position: "absolute",
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "rgba(20, 117, 238, 0.08)",
+    borderWidth: 1.6,
+    borderStyle: "dashed",
+    borderColor: "#1475EE",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  targetPrecisionInner: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1.2,
+    borderColor: "#38BDF8",
+  },
+  targetCrosshairH: {
+    position: "absolute",
+    width: 54,
+    height: 1,
+    backgroundColor: "rgba(20, 117, 238, 0.55)",
+  },
+  targetCrosshairV: {
+    position: "absolute",
+    width: 1,
+    height: 54,
+    backgroundColor: "rgba(20, 117, 238, 0.55)",
+  },
+  targetGlowOuter: {
+    position: "absolute",
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: "rgba(20, 117, 238, 0.22)",
+    borderWidth: 1.5,
+    borderColor: "#1475EE",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  targetGlowInner: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "rgba(56, 189, 248, 0.15)",
+    borderWidth: 1.2,
+    borderColor: "#38BDF8",
+  },
   waypointOverlayCircle: {
     width: 32,
     height: 32,
@@ -1107,7 +1341,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#FFFFFF",
-    borderWidth: 3,
+    borderWidth: 2,
     shadowColor: "#0F172A",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.34,

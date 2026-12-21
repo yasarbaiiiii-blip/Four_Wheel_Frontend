@@ -431,8 +431,10 @@ export function buildBackendTrajectoryCollection(
     sampleDisplayPoints?: boolean;
     maxSamplePoints?: number;
     maxLinePoints?: number;
-    activeWaypointIndex?: number;
+    activeWaypointIndex?: number | null;
     totalWaypoints?: number;
+    completedCount?: number;
+    splitCoordinate?: [number, number] | null;
   },
 ): LineFeatureCollection | null {
   const allCoordinates = points
@@ -462,11 +464,59 @@ export function buildBackendTrajectoryCollection(
 
   const activeIdx = options?.activeWaypointIndex;
   const totalWp = options?.totalWaypoints;
+  const completedCount = options?.completedCount;
+  const splitCoord = options?.splitCoordinate;
 
-  if (activeIdx !== undefined && totalWp && totalWp > 1) {
+  let splitIndex: number | null = null;
+  if (
+    splitCoord &&
+    Array.isArray(splitCoord) &&
+    splitCoord.length >= 2 &&
+    isDisplayableLatLon(splitCoord[1], splitCoord[0])
+  ) {
+    const [targetLon, targetLat] = splitCoord;
+    const cosLat = Math.cos((targetLat * Math.PI) / 180);
+    let bestIdx = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < coordinates.length; i += 1) {
+      const [lon, lat] = coordinates[i];
+      const dx = (lon - targetLon) * cosLat;
+      const dy = lat - targetLat;
+      const distSq = dx * dx + dy * dy;
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        bestIdx = i;
+      }
+    }
+    splitIndex = bestIdx;
+  } else if (
+    typeof completedCount === "number" &&
+    Number.isFinite(completedCount) &&
+    totalWp &&
+    totalWp > 1 &&
+    completedCount >= totalWp
+  ) {
+    splitIndex = coordinates.length - 1;
+  } else if (
+    typeof activeIdx === "number" &&
+    Number.isFinite(activeIdx) &&
+    totalWp &&
+    totalWp > 1
+  ) {
     const fraction = Math.min(1, Math.max(0, activeIdx / (totalWp - 1)));
-    const splitIndex = Math.round(fraction * (coordinates.length - 1));
+    splitIndex = Math.round(fraction * (coordinates.length - 1));
+  } else if (
+    typeof completedCount === "number" &&
+    Number.isFinite(completedCount) &&
+    completedCount > 0 &&
+    totalWp &&
+    totalWp > 1
+  ) {
+    const fraction = Math.min(1, Math.max(0, completedCount / totalWp));
+    splitIndex = Math.round(fraction * (coordinates.length - 1));
+  }
 
+  if (splitIndex !== null) {
     const finishedCoords = coordinates.slice(0, splitIndex + 1);
     const unfinishedCoords = coordinates.slice(splitIndex);
 
