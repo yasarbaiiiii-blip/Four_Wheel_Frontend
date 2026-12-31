@@ -18,6 +18,7 @@ import {
   TextInput,
   ActivityIndicator,
   InteractionManager,
+  Share,
 } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { LegendList } from "@legendapp/list";
@@ -125,7 +126,12 @@ import {
   MISSION_RESTORE_SUPPORTED,
   type DwgUploadInfo,
   type MissionControlResponse,
+  type SiteLayoutSummary,
+  type SurveyPointInfo,
+  type UtmUploadInfo,
 } from "../services/missionApi";
+import { SiteLayoutBlockModal } from "../components/pathplan/SiteLayoutBlockModal";
+import { UploadHelpModal } from "../components/pathplan/UploadHelpModal";
 import { ApiError } from "../services/apiError";
 import {
   importDXFAsEntities,
@@ -473,6 +479,7 @@ export default function PathPlanScreen({
   const [isRestoringMission, setIsRestoringMission] = useState(false);
   const [isImportingFile, setIsImportingFile] = useState(false);
   const [isConvertingDwg, setIsConvertingDwg] = useState(false);
+  const [showUploadHelp, setShowUploadHelp] = useState(false);
   const [pendingDwgUpload, setPendingDwgUpload] = useState<{
     asset: DocumentPicker.DocumentPickerAsset;
     returnAfterSuccess: boolean;
@@ -481,9 +488,13 @@ export default function PathPlanScreen({
   const [dwgZoneError, setDwgZoneError] = useState<string | null>(null);
   const [dwgSummaryModal, setDwgSummaryModal] = useState<{
     filename: string;
-    dwg: DwgUploadInfo;
+    dwg?: DwgUploadInfo;
+    utm?: UtmUploadInfo;
+    surveyPoints?: SurveyPointInfo[];
+    hasLayout?: boolean;
     returnAfterClose: boolean;
   } | null>(null);
+  const [showBlockPlanningModal, setShowBlockPlanningModal] = useState(false);
   const autoTrajectoryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Component mounted flag to prevent state updates after unmount
@@ -2873,17 +2884,27 @@ export default function PathPlanScreen({
       if (!mountedRef.current) return "success";
 
       setPendingDwgUpload(null);
-      if (response.dwg) {
+      const surveyPoints = Array.isArray(response.survey_points)
+        ? response.survey_points
+        : Array.isArray(response.layout?.survey_points)
+          ? response.layout.survey_points
+          : undefined;
+      const hasLayout = Boolean(response.layout);
+
+      if (response.dwg || response.utm || hasLayout || (surveyPoints && surveyPoints.length > 0)) {
         setDwgSummaryModal({
           filename:
             response.upload?.filename ||
             response.upload?.active_filename ||
-            asset.name.replace(/\.dwg$/i, ".csv"),
+            asset.name.replace(/\.(dwg|dxf)$/i, ".csv"),
           dwg: response.dwg,
+          utm: response.utm,
+          surveyPoints,
+          hasLayout,
           returnAfterClose: returnAfterSuccess,
         });
       } else {
-        showPathPlanToast("success", "Mission Ready", response.message || "Drawing uploaded.", 4000);
+        showPathPlanToast("success", "Mission Ready", response.message || "Mission uploaded.", 4000);
         if (returnAfterSuccess) {
           onMissionUploadSuccess?.();
         }
@@ -2895,21 +2916,21 @@ export default function PathPlanScreen({
       const message =
         error instanceof Error && error.message.trim()
           ? error.message.trim()
-          : "The rover could not convert the drawing.";
+          : "The rover could not convert the file.";
 
       if (reason === "ZONE_REQUIRED" || reason === "BAD_ZONE") {
         setPendingDwgUpload({ asset, returnAfterSuccess });
         setDwgZoneError(
           reason === "BAD_ZONE"
             ? message
-            : "Rover has no GNSS position. Select the UTM zone (1–60 + N/S) to place this drawing.",
+            : "Rover has no GNSS position. Select the UTM zone (1–60 + N/S) to place this file.",
         );
         return "needs_zone";
       }
 
       setPendingDwgUpload(null);
 
-      let title = "Drawing Upload Failed";
+      let title = "Upload Failed";
       let displayMessage = message;
       if (reason === "DWG_OFF") {
         title = "Drawing Upload Disabled";
@@ -2924,6 +2945,18 @@ export default function PathPlanScreen({
       } else if (reason === "DWG_REFUSED") {
         title = "Drawing Refused";
         displayMessage = `${message}\n\nThe drawing needs checking before upload.`;
+      } else if (reason === "NOT_DWG") {
+        title = "Invalid DWG File";
+      } else if (reason === "NOT_DXF") {
+        title = "Invalid or Binary DXF";
+        displayMessage = `${message}\n\nSave the drawing as ASCII DXF or upload the .dwg file.`;
+      } else if (reason === "DWG_UNREADABLE") {
+        title = "Drawing Unreadable";
+      } else if (reason === "UTM_COLUMNS") {
+        title = "UTM Columns Unreadable";
+      } else if (reason === "UTM_OFF") {
+        title = "UTM Upload Disabled";
+        displayMessage = `${message}\n\nUpload a latitude / longitude CSV instead.`;
       }
 
       Alert.alert(title, displayMessage);
@@ -3110,8 +3143,8 @@ export default function PathPlanScreen({
         return;
       }
 
-      if (ext === "dwg") {
-        // Binary AutoCAD .dwg is uploaded directly to POST /api/mission/upload.
+      if (ext === "dwg" || ext === "txt") {
+        // .dwg drawings and .txt UTM lists are uploaded directly to POST /api/mission/upload.
         isUploadingRef.current = false;
         setIsImportingFile(false);
         const outcome = await submitDwgUpload(
@@ -3164,11 +3197,50 @@ export default function PathPlanScreen({
           parsed = parseQGCWaypoints(content);
           break;
         case "csv": {
-          // Route ALL CSV files through the robust core parser (RFC 4180-compliant,
-          // handles quoted commas, BOM, UTM, multi-delimiter, column-name variants).
+          // Check if the CSV is a UTM coordinate list (headered or headerless).
+          // If so, send it directly to POST /api/mission/upload (utm_csv.hpp),
+          // which handles zone selection, headerless columns, and layout creation.
+          const nonEmptyLines = content
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter((l) => l.length > 0 && !l.startsWith("#"));
+          const firstLineLower = (nonEmptyLines[0] ?? "").toLowerCase();
+          const hasLatLonHeader =
+            /\b(lat|latitude|lon|lng|longitude)\b/.test(firstLineLower);
+          const hasUtmHeader =
+            /\b(easting|northing|utm_e|utm_n|utm_easting|utm_northing)\b/.test(
+              firstLineLower,
+            );
+          const sampleLine = nonEmptyLines[1] ?? nonEmptyLines[0] ?? "";
+          const numericCols = sampleLine
+            .split(/[,;\t\s]+/)
+            .map((t) => Number(t.replace(/^["']|["']$/g, "")))
+            .filter((n) => Number.isFinite(n));
+          const hasTwoUtmNumbers =
+            numericCols.filter((n) => n >= 100_000 && n <= 10_000_000).length >= 2;
+
+          if (!hasLatLonHeader && (hasUtmHeader || hasTwoUtmNumbers)) {
+            isUploadingRef.current = false;
+            setIsImportingFile(false);
+            const outcome = await submitDwgUpload(
+              pickedAsset,
+              undefined,
+              returnToMissionAfterImport,
+            );
+            if (outcome === "success") {
+              didUploadSuccessfully = true;
+              awaitingDwgFollowup = true;
+            } else if (outcome === "needs_zone") {
+              awaitingDwgFollowup = true;
+            }
+            return;
+          }
+
+          // Route ALL lat/lon CSV files through the robust core parser (RFC 4180-compliant,
+          // handles quoted commas, BOM, multi-delimiter, column-name variants).
           // Large files (>1000 rows) still use the chunked async path to avoid
           // freezing the JS thread on field tablets.
-          const csvRows = content.split(/\r?\n/).filter(Boolean).length;
+          const csvRows = nonEmptyLines.length;
           if (csvRows > 1000) {
             if (DEBUG_LOG)
               console.log(
@@ -3198,6 +3270,32 @@ export default function PathPlanScreen({
           parsed = parseKML(content);
           break;
         case "dxf":
+          if (!roverUploadBlockedReason) {
+            isUploadingRef.current = false;
+            setIsImportingFile(false);
+            Alert.alert(
+              "DXF Import Mode",
+              "Upload this ASCII DXF directly to the rover (extracts piles, survey points, and site blocks) or open it in the local CAD editor?",
+              [
+                {
+                  text: "Local CAD",
+                  style: "cancel",
+                  onPress: () => handleDXFUpload(content, name),
+                },
+                {
+                  text: "Upload to Rover",
+                  onPress: () => {
+                    void submitDwgUpload(
+                      pickedAsset,
+                      undefined,
+                      returnToMissionAfterImport,
+                    );
+                  },
+                },
+              ],
+            );
+            return;
+          }
           handleDXFUpload(content, name);
           return; // Don't continue to preview flow — CAD mode handles it
         default:
@@ -3980,6 +4078,7 @@ export default function PathPlanScreen({
                   extensionOn={extensionDialogChoice.enabled}
                   extensionLabel={extensionPanelLabel}
                   onOpenExtension={() => setShowMissionExtensionDistanceDialog(true)}
+                  onOpenBlockPlanning={() => setShowBlockPlanningModal(true)}
                   uploadBusy={isRestoringMission || isImportingFile || isConvertingDwg}
                   uploadBusyLabel={
                     isConvertingDwg
@@ -4222,6 +4321,23 @@ export default function PathPlanScreen({
                   </Text>
                 </TouchableOpacity>
               </View>
+              <TouchableOpacity
+                onPress={() => setShowUploadHelp(true)}
+                style={{
+                  marginTop: 8,
+                  paddingVertical: 6,
+                  paddingHorizontal: 10,
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: "#334155",
+                  backgroundColor: "rgba(15, 23, 42, 0.7)",
+                  alignSelf: "flex-start",
+                }}
+              >
+                <Text style={{ color: "#7DD3FC", fontSize: 11, fontWeight: "600" }}>
+                  ? Which files can I upload?
+                </Text>
+              </TouchableOpacity>
               {pathAssignmentMode === "auto" && (
                 <TouchableOpacity
                   onPress={handleReverseUploadPreviewWaypoints}
@@ -5137,7 +5253,7 @@ export default function PathPlanScreen({
         </View>
       </Modal>
 
-      {/* DWG Conversion Summary Details Modal */}
+      {/* DWG / UTM Conversion Summary & Survey Points Modal */}
       <Modal
         visible={dwgSummaryModal != null}
         transparent
@@ -5149,31 +5265,120 @@ export default function PathPlanScreen({
         }}
       >
         <View style={styles.dxfChoiceOverlay}>
-          <View style={[styles.dxfChoiceCard, { maxWidth: 460 }]}>
+          <View style={[styles.dxfChoiceCard, { maxWidth: 500 }]}>
             <View style={styles.dxfChoiceHeader}>
               <View style={styles.dxfChoiceIcon}>
                 <MaterialCommunityIcons name="file-cad" size={20} color="#67E8F9" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.dxfChoiceTitle}>Drawing Converted</Text>
+                <Text style={styles.dxfChoiceTitle}>
+                  {dwgSummaryModal?.utm ? "UTM List Converted" : "Drawing Converted"}
+                </Text>
                 <Text style={styles.dxfChoiceSubtitle} numberOfLines={1}>
                   {dwgSummaryModal?.filename ?? "mission.csv"} · Zone{" "}
-                  {dwgSummaryModal?.dwg.zone ?? ""} (
-                  {dwgSummaryModal?.dwg.zone_source ?? ""}) ·{" "}
-                  {typeof dwgSummaryModal?.dwg.seconds === "number"
-                    ? `${dwgSummaryModal.dwg.seconds.toFixed(1)} s`
-                    : ""}
+                  {dwgSummaryModal?.dwg?.zone ?? dwgSummaryModal?.utm?.zone ?? ""} (
+                  {dwgSummaryModal?.dwg?.zone_source ?? dwgSummaryModal?.utm?.zone_source ?? ""})
+                  {typeof dwgSummaryModal?.dwg?.seconds === "number"
+                    ? ` · ${dwgSummaryModal.dwg.seconds.toFixed(1)} s`
+                    : typeof dwgSummaryModal?.utm?.points === "number"
+                      ? ` · ${dwgSummaryModal.utm.points} pts (${dwgSummaryModal.utm.columns})`
+                      : ""}
                 </Text>
               </View>
             </View>
 
             <ScrollView style={styles.dwgSummaryBox}>
               <Text selectable style={styles.dwgSummaryText}>
-                {dwgSummaryModal?.dwg.summary || "Conversion completed."}
+                {dwgSummaryModal?.dwg?.summary ||
+                  (dwgSummaryModal?.utm
+                    ? `Converted ${dwgSummaryModal.utm.points} UTM points in zone ${dwgSummaryModal.utm.zone} (${dwgSummaryModal.utm.columns} columns).`
+                    : "Conversion completed.")}
               </Text>
+
+              {dwgSummaryModal?.dwg && (
+                <View style={{ marginTop: 12 }}>
+                  <Text style={{ color: "#E2E8F0", fontSize: 12, fontWeight: "700", marginBottom: 6 }}>
+                    Survey Points ({dwgSummaryModal.surveyPoints?.length ?? 0})
+                  </Text>
+                  {dwgSummaryModal.surveyPoints && dwgSummaryModal.surveyPoints.length > 0 ? (
+                    dwgSummaryModal.surveyPoints.map((sp, idx) => {
+                      const coords = `${sp.latitude}, ${sp.longitude}`;
+                      return (
+                        <View
+                          key={`${sp.name}-${idx}`}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            paddingVertical: 6,
+                            paddingHorizontal: 8,
+                            borderRadius: 6,
+                            backgroundColor: "rgba(15, 23, 42, 0.7)",
+                            marginBottom: 6,
+                            opacity: sp.approximate ? 0.55 : 1,
+                          }}
+                        >
+                          <View style={{ flex: 1, marginRight: 8 }}>
+                            <Text style={{ color: "#F8FAFC", fontSize: 11, fontWeight: "700" }}>
+                              {sp.base ? "[BASE] " : ""}
+                              {sp.code ? `${sp.code} ${sp.name}` : sp.name}
+                              {sp.approximate ? " (approximate)" : ""}
+                              {typeof sp.height === "number" ? ` · h ${sp.height.toFixed(2)} m` : ""}
+                            </Text>
+                            <Text selectable style={{ color: "#94A3B8", fontSize: 10 }}>
+                              {coords}
+                            </Text>
+                          </View>
+                          {!sp.approximate && (
+                            <TouchableOpacity
+                              style={{
+                                backgroundColor: "#1E293B",
+                                borderWidth: 1,
+                                borderColor: "#334155",
+                                borderRadius: 6,
+                                paddingHorizontal: 8,
+                                paddingVertical: 4,
+                              }}
+                              onPress={() => {
+                                const nav: any = typeof navigator !== "undefined" ? navigator : null;
+                                if (nav?.clipboard?.writeText) {
+                                  void nav.clipboard.writeText(coords);
+                                  showPathPlanToast("success", "Copied", coords, 2500);
+                                } else {
+                                  void Share.share({ message: coords });
+                                }
+                              }}
+                            >
+                              <Text style={{ color: "#7DD3FC", fontSize: 10, fontWeight: "700" }}>
+                                Copy
+                              </Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      );
+                    })
+                  ) : (
+                    <Text style={{ color: "#94A3B8", fontSize: 11 }}>
+                      No survey points in this drawing: ask the surveyor for the base point.
+                    </Text>
+                  )}
+                </View>
+              )}
             </ScrollView>
 
             <View style={styles.dwgModalActions}>
+              {dwgSummaryModal?.hasLayout && (
+                <TouchableOpacity
+                  style={styles.dwgModalCancelBtn}
+                  onPress={() => {
+                    setDwgSummaryModal(null);
+                    setShowBlockPlanningModal(true);
+                  }}
+                  activeOpacity={0.75}
+                >
+                  <Text style={styles.dwgModalCancelText}>Plan Blocks</Text>
+                </TouchableOpacity>
+              )}
               <TouchableOpacity
                 style={styles.dwgModalConfirmBtn}
                 onPress={() => {
@@ -5191,6 +5396,34 @@ export default function PathPlanScreen({
           </View>
         </View>
       </Modal>
+
+      <UploadHelpModal
+        visible={showUploadHelp}
+        onClose={() => setShowUploadHelp(false)}
+      />
+
+      <SiteLayoutBlockModal
+        visible={showBlockPlanningModal}
+        onClose={() => setShowBlockPlanningModal(false)}
+        extension={{
+          enabled: missionExtensionRef.current.enabled,
+          distance_m: missionExtensionRef.current.distanceM,
+          trigger_m: missionExtensionRef.current.triggerDistanceM,
+        }}
+        onMissionLoaded={(res) => {
+          invalidateForUpload();
+          void refreshNow();
+          showPathPlanToast(
+            "success",
+            "Block Mission Loaded",
+            res.message || "Selected block mission is ready.",
+            4000,
+          );
+          if (returnToMissionAfterImport) {
+            onMissionUploadSuccess?.();
+          }
+        }}
+      />
 
       {/* Mission Upload Progress Modal */}
       {showUploadProgress && (

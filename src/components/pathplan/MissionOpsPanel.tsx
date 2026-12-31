@@ -36,6 +36,8 @@ type Props = {
     extensionLabel?: string;
     /** Opens the row-extension dialog. */
     onOpenExtension?: () => void;
+    /** Opens the site-layout block planning modal (TABLET_BLOCK_PLANNING.md). */
+    onOpenBlockPlanning?: () => void;
     /** A file import or mission restore is in progress, so opening a second picker is unsafe. */
     uploadBusy?: boolean;
     /** Operator-facing explanation for a temporarily unavailable upload action. */
@@ -73,6 +75,7 @@ const MissionOpsPanel = React.memo(({
     extensionOn = false,
     extensionLabel = 'OFF',
     onOpenExtension,
+    onOpenBlockPlanning,
     uploadBusy = false,
     uploadBusyLabel = 'Preparing…',
     onManualControlOpen,
@@ -342,6 +345,21 @@ const MissionOpsPanel = React.memo(({
                     </TouchableOpacity>
                 );
             })()}
+
+            {onOpenBlockPlanning && (
+                <TouchableOpacity
+                    style={styles.extensionRow}
+                    onPress={onOpenBlockPlanning}
+                    disabled={uploadBusy}
+                    activeOpacity={0.75}
+                    accessibilityRole="button"
+                    accessibilityLabel="Site blocks"
+                >
+                    <MaterialCommunityIcons name="view-grid-outline" size={18} color="#38BDF8" />
+                    <Text style={styles.extensionLabel}>Site blocks</Text>
+                    <Text style={styles.extensionValue}>OPEN</Text>
+                </TouchableOpacity>
+            )}
 
             {/* Dash Mode Config Dialog */}
             <DashConfigDialog

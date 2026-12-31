@@ -94,6 +94,7 @@ export const PX4_MISSION = {
   RESUME: "/api/mission/resume",
   NEXT_POINT: "/api/mission/next-point",
   SKIP_POINT: "/api/mission/skip-point",
+  NOT_RUN: "/api/mission/not-run",
   STOP: "/api/mission/stop",
   CLEAR: "/api/mission/clear",
 
@@ -211,6 +212,16 @@ export const PX4_TTS = {
   LANGUAGES: "/api/tts/languages",
   LANGUAGE: "/api/tts/language",
   GENDER: "/api/tts/gender",
+  DEVICE: "/api/tts/device",
+} as const;
+
+// ── Site layout / block planning (TABLET_BLOCK_PLANNING.md) ───────────────────
+
+export const PX4_LAYOUT = {
+  BASE: "/api/layout",
+  MISSION: "/api/layout/mission",
+  BLOCKS: "/api/layout/blocks",
+  DONE: "/api/layout/done",
 } as const;
 
 // ── Legacy RPP compatibility ──────────────────────────────────────────────────
@@ -301,6 +312,7 @@ export default {
   PX4_RTK,
   PX4_SPRAY,
   PX4_LASER,
+  PX4_LAYOUT,
   PX4_RPP,
   PX4_ACTIVITY,
   PX4_SOCKET_EVENTS,

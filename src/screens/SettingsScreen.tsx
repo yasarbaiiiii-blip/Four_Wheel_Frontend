@@ -151,7 +151,10 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
   // TTS State
   const [ttsEnabled, setTtsEnabled] = useState(false);
   const [ttsLanguage, setTtsLanguage] = useState<"en" | "ta" | "hi">("en");
+  const [ttsSupportedLanguages, setTtsSupportedLanguages] = useState<string[]>(["en"]);
   const [ttsGender, setTtsGender] = useState<"male" | "female">("male");
+  const [ttsAudioDevice, setTtsAudioDevice] = useState<string>("");
+  const [ttsRunning, setTtsRunning] = useState<boolean | null>(null);
   const [isLoadingTTS, setIsLoadingTTS] = useState(false);
 
   // Obstacle Detection State: always what the rover reports, never a
@@ -619,9 +622,29 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
             ? (lang as "en" | "ta" | "hi")
             : "en",
         );
+        if (typeof response.audio_device === "string") {
+          setTtsAudioDevice(response.audio_device);
+        }
+        if (typeof response.running === "boolean") {
+          setTtsRunning(response.running);
+        }
       }
     } catch (error) {
       console.error("[Settings] Failed to load TTS status:", error);
+    }
+
+    try {
+      const lRes = await services.getTTSLanguages();
+      const codes = Array.isArray(lRes?.languages)
+        ? lRes.languages
+            .map((item) => (typeof item?.code === "string" ? item.code.toLowerCase() : ""))
+            .filter(Boolean)
+        : [];
+      if (codes.length > 0) {
+        setTtsSupportedLanguages(codes);
+      }
+    } catch {
+      // Keep default ['en'] when backend languages endpoint is unavailable
     }
 
     // Load gender (new endpoint — gracefully skip if not yet deployed)
@@ -657,6 +680,13 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
   };
 
   const handleLanguageChange = async (lang: "en" | "ta" | "hi") => {
+    if (!ttsSupportedLanguages.includes(lang)) {
+      Alert.alert(
+        "Language Unavailable",
+        `Only ${ttsSupportedLanguages.map((c) => c.toUpperCase()).join(", ")} is available on this rover.`,
+      );
+      return;
+    }
     setIsLoadingTTS(true);
     try {
       const response = await services.setTTSLanguage(lang);
@@ -664,11 +694,38 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
         setTtsLanguage(lang);
         console.log("[Settings] TTS language changed to:", lang);
       } else {
-        Alert.alert("Error", "Failed to change language");
+        Alert.alert("Error", response.error || "Failed to change language");
       }
     } catch (error) {
       console.error("[Settings] Language change error:", error);
       Alert.alert("Error", "Failed to change language");
+    } finally {
+      setIsLoadingTTS(false);
+    }
+  };
+
+  const handleSaveAudioDevice = async () => {
+    const trimmed = ttsAudioDevice.trim();
+    if (!trimmed) {
+      Alert.alert("Audio Device Required", "Enter an ALSA device such as plughw:CARD=Speaker,DEV=0 or default.");
+      return;
+    }
+    setIsLoadingTTS(true);
+    try {
+      const response = await services.setTTSDevice(trimmed);
+      if (response.success !== false) {
+        setTtsAudioDevice(response.audio_device || trimmed);
+        setSuccessMessage(`Audio output set to ${response.audio_device || trimmed}`);
+        setTimeout(() => setSuccessMessage(""), 3000);
+      } else {
+        Alert.alert("Error", response.error || "Failed to update audio device");
+      }
+    } catch (error) {
+      console.error("[Settings] Audio device change error:", error);
+      Alert.alert(
+        "Error",
+        error instanceof Error ? error.message : "Failed to update audio device",
+      );
     } finally {
       setIsLoadingTTS(false);
     }
@@ -2053,15 +2110,17 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
                       <View style={styles.segmentedContainer}>
                         {(["en", "ta", "hi"] as const).map((lang) => {
                           const isSelected = ttsLanguage === lang;
+                          const isSupported = ttsSupportedLanguages.includes(lang);
                           return (
                             <TouchableOpacity
                               key={lang}
                               style={[
                                 styles.segmentedButton,
                                 isSelected && styles.segmentedButtonActive,
+                                !isSupported && { opacity: 0.45 },
                               ]}
                               onPress={() => handleLanguageChange(lang)}
-                              disabled={isLoadingTTS}
+                              disabled={isLoadingTTS || !isSupported}
                             >
                               <Text
                                 style={[
@@ -2069,11 +2128,44 @@ const SettingsScreenComponent: React.FC<SettingsScreenProps> = ({
                                   isSelected && styles.segmentedButtonTextActive,
                                 ]}
                               >
-                                {getLanguageLabel(lang)}
+                                {isSupported ? getLanguageLabel(lang) : `${getLanguageLabel(lang)} (N/A)`}
                               </Text>
                             </TouchableOpacity>
                           );
                         })}
+                      </View>
+
+                      <Text style={[styles.subLabel, { marginTop: 14 }]}>
+                        Audio Output Device {ttsRunning === false ? "(service stopped)" : ""}
+                      </Text>
+                      <View style={{ flexDirection: "row", gap: 8, alignItems: "center", marginBottom: 4 }}>
+                        <TextInput
+                          style={[
+                            styles.segmentedContainer,
+                            {
+                              flex: 1,
+                              paddingHorizontal: 10,
+                              paddingVertical: 8,
+                              color: "#0F172A",
+                              fontSize: 12,
+                            },
+                          ]}
+                          value={ttsAudioDevice}
+                          onChangeText={setTtsAudioDevice}
+                          placeholder="plughw:CARD=Speaker,DEV=0"
+                          placeholderTextColor="#94A3B8"
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                        />
+                        <TouchableOpacity
+                          style={[styles.segmentedButton, styles.segmentedButtonActive, { flex: 0, paddingHorizontal: 14 }]}
+                          onPress={handleSaveAudioDevice}
+                          disabled={isLoadingTTS}
+                        >
+                          <Text style={[styles.segmentedButtonText, styles.segmentedButtonTextActive]}>
+                            Apply
+                          </Text>
+                        </TouchableOpacity>
                       </View>
 
                       <TouchableOpacity

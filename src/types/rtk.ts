@@ -372,8 +372,10 @@ export type RtkCorrectionSourceName = (typeof RTK_CORRECTION_SOURCES)[number];
 export interface RtkCorrectionSource {
   source: RtkCorrectionSourceName;
   lora_serial_device: string | null;
+  /** true when the C++ backend auto-detects the LoRa radio on Jetson USB. */
+  lora_port_auto?: boolean;
   lora_serial_baud: number;
-  /** true = write RTCM straight to the GNSS receiver port; false = MAVROS. */
+  /** true = use custom receiver output port; false = default Septentrio USB2 port. */
   lora_direct_inject: boolean;
   lora_direct_serial_device: string | null;
   lora_direct_serial_baud: number;
@@ -415,8 +417,16 @@ export interface RtkSerialPortsResponse {
 }
 
 export const RTK_LORA_BAUD_OPTIONS = [
-  9600, 19200, 38400, 57600, 115200, 230400,
+  9600, 19200, 38400, 57600, 115200, 230400, 460800,
 ] as const;
+
+/** Runtime LoRa status added by the C++ LORA backend (`status.lora`). */
+export interface RtkLoraRuntimeStatus {
+  running: boolean;
+  device: string | null;
+  radio_found: boolean;
+  receiving_corrections: boolean;
+}
 
 /** Inner `status` object of GET /api/rtk/status. */
 export interface RtkStatus {
@@ -427,6 +437,10 @@ export interface RtkStatus {
   gnss_solution: RtkGnssSolution;
   /** Absent on backends older than feat/rtk-lora-source (treat as NTRIP). */
   correction_source?: RtkCorrectionSource;
+  /** Active running source on the C++ LORA backend. */
+  running_source?: RtkCorrectionSourceName | null;
+  /** Live LoRa radio & stream status on the C++ LORA backend. */
+  lora?: RtkLoraRuntimeStatus;
 }
 
 /** Exact GET /api/rtk/status HTTP body. */

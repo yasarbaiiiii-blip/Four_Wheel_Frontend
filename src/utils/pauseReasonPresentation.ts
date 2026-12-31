@@ -47,6 +47,12 @@ export function pauseReasonText(
         blockedLabel: "POINT FAILED",
         blockedMessage: "Choose RETRY, PAUSE RC or SKIP in the failed-point dialog.",
       };
+    case "NOT_RUN_QUESTION":
+      return {
+        blockedLabel: "ANSWER NOT-RUN",
+        blockedMessage:
+          "Answer YES or NO to mark the earlier not-run points.",
+      };
     case "":
       return {
         blockedLabel: "RESUME BLOCKED",
@@ -76,6 +82,7 @@ const PAUSE_TITLES: Record<string, string> = {
   RTK_FLOAT_TIMEOUT: "RTK float timeout",
   RTK_FLOAT_MANUAL: "RTK float",
   POINT_FAILED: "Point failed",
+  NOT_RUN_QUESTION: "Not-run points",
 };
 
 /**

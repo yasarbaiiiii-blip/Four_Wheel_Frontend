@@ -21,6 +21,7 @@ const languages = [
 export const VoiceSettingsModal: React.FC<VoiceSettingsModalProps> = ({ visible, onClose, onTTSStatusChange }) => {
   const { services, ttsLanguage, setTTSLanguage } = useRover();
   const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [supportedLanguages, setSupportedLanguages] = useState<string[]>(['en']);
   const [isAvailable, setIsAvailable] = useState<boolean>(true);
   const [loading, setLoading] = useState(false);
 
@@ -44,6 +45,19 @@ export const VoiceSettingsModal: React.FC<VoiceSettingsModalProps> = ({ visible,
         } else {
           setIsAvailable(false);
           setEnabled(false);
+        }
+        try {
+          const langRes: any = await services.getTTSLanguages?.();
+          const codes = Array.isArray(langRes?.languages)
+            ? langRes.languages
+                .map((l: any) => (typeof l?.code === 'string' ? l.code.toLowerCase() : ''))
+                .filter(Boolean)
+            : [];
+          if (mounted && codes.length > 0) {
+            setSupportedLanguages(codes);
+          }
+        } catch {
+          // Keep default ['en']
         }
       } catch (err) {
         console.warn('[VoiceSettingsModal] TTS not available on this rover:', err);
@@ -123,15 +137,25 @@ export const VoiceSettingsModal: React.FC<VoiceSettingsModalProps> = ({ visible,
 
           <Text style={styles.sectionTitle}>Language</Text>
           <View style={styles.langRow}>
-            {languages.map(l => (
-              <TouchableOpacity
-                key={l.id}
-                style={[styles.langBtn, selectedLang === l.id && styles.langBtnActive]}
-                onPress={() => handleSelectLanguage(l.id)}
-              >
-                <Text style={[styles.langText, selectedLang === l.id && styles.langTextActive]}>{l.label}</Text>
-              </TouchableOpacity>
-            ))}
+            {languages.map(l => {
+              const supported = supportedLanguages.includes(l.id);
+              return (
+                <TouchableOpacity
+                  key={l.id}
+                  style={[
+                    styles.langBtn,
+                    selectedLang === l.id && styles.langBtnActive,
+                    !supported && { opacity: 0.4 },
+                  ]}
+                  onPress={() => handleSelectLanguage(l.id)}
+                  disabled={!supported || loading}
+                >
+                  <Text style={[styles.langText, selectedLang === l.id && styles.langTextActive]}>
+                    {supported ? l.label : `${l.label} (N/A)`}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
 
           <Text style={styles.sectionTitle}>Text-to-Speech</Text>

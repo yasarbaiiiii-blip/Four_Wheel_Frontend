@@ -664,8 +664,8 @@ export const CADDrawingCanvas: React.FC<CADDrawingCanvasProps> = ({
       const ext = name.toLowerCase().split('.').pop();
       if (ext === 'dwg') {
         Alert.alert(
-          'DWG Not Supported',
-          'DWG is a proprietary binary format. Please export your drawing as DXF from AutoCAD first:\n\nFile → Save As → AutoCAD DXF (*.dxf)',
+          'Use Mission Upload for DWG',
+          'Binary .dwg files are converted directly on the rover.\n\nUse Path Plan → Upload Mission to upload a .dwg file, or import an ASCII .dxf here for local CAD editing.',
         );
         return;
       }
@@ -1416,8 +1416,8 @@ export const CADDrawingCanvas: React.FC<CADDrawingCanvasProps> = ({
               onPress={() => {
                 setShowImportMenu(false);
                 Alert.alert(
-                  'DWG Not Supported',
-                  'DWG is a proprietary binary format.\n\nPlease export as DXF from AutoCAD:\nFile → Save As → AutoCAD DXF (*.dxf)',
+                  'Use Mission Upload for DWG',
+                  'Binary .dwg files are converted directly on the rover.\n\nUse Path Plan → Upload Mission to upload a .dwg file, or import an ASCII .dxf here for local CAD editing.',
                 );
               }}
               activeOpacity={0.7}
@@ -1425,7 +1425,7 @@ export const CADDrawingCanvas: React.FC<CADDrawingCanvasProps> = ({
               <MaterialCommunityIcons name="file-document" size={18} color={colors.textMuted} />
               <View style={styles.importOptionText}>
                 <Text style={[styles.importOptionLabel, { color: colors.textMuted }]}>DWG File</Text>
-                <Text style={styles.importOptionSub}>Export as DXF first</Text>
+                <Text style={styles.importOptionSub}>Upload via Mission Upload</Text>
               </View>
             </TouchableOpacity>
           </View>

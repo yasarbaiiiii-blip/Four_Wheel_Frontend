@@ -242,6 +242,21 @@ export interface MissionRuntimeState {
   next_label?: "NEXT" | "STOP" | string | null;
   next_finishes_mission?: boolean;
 
+  /** Start-point selection & end-of-run not-run points (2026-12-31 contract). */
+  start_choice_available?: boolean;
+  start_suggestion?: {
+    pile: string;
+    index: number;
+    distance_m: number;
+  } | null;
+  start_pile?: string | null;
+  asking_not_run?: boolean;
+  not_run?: {
+    count: number;
+    first: string;
+    last: string;
+  } | null;
+
   /**
    * Backend-owned power-cycle recovery state.
    * The frontend must only project these fields; it never decides recovery.
@@ -343,9 +358,44 @@ export interface MissionRuntimeState {
 
 export interface DwgUploadInfo {
   zone: string;
-  zone_source: "rover position" | "selected" | string;
+  zone_source: "rover position" | "selected" | "rover setting" | string;
   seconds: number;
   summary: string;
+}
+
+export interface UtmUploadInfo {
+  zone: string;
+  zone_source: "rover position" | "selected" | "rover setting" | string;
+  points: number;
+  columns: string;
+}
+
+export interface SurveyPointInfo {
+  name: string;
+  code?: string;
+  easting?: number;
+  northing?: number;
+  height?: number | null;
+  lat: number;
+  lon: number;
+  latitude: string;
+  longitude: string;
+  base?: boolean;
+  approximate?: boolean;
+  nearest_pile_m?: number;
+  also?: string;
+}
+
+export interface SiteLayoutSummary {
+  source?: string;
+  zone?: string;
+  piles?: number;
+  done?: number;
+  areas?: number;
+  rows?: number;
+  block_count?: number;
+  survey_points?: SurveyPointInfo[];
+  [key: string]: unknown;
 }
 
 export interface MissionUploadResponse {
@@ -356,6 +406,10 @@ export interface MissionUploadResponse {
     MissionUploadMetadata;
 
   dwg?: DwgUploadInfo;
+  utm?: UtmUploadInfo;
+  survey_points?: SurveyPointInfo[];
+  layout?: SiteLayoutSummary | null;
+  mission_loaded?: boolean;
 
   mission:
     MissionRuntimeState;
@@ -719,9 +773,15 @@ export function isDwgFilename(filename: string | undefined | null): boolean {
   return typeof filename === "string" && filename.trim().toLowerCase().endsWith(".dwg");
 }
 
+export function isDrawingFilename(filename: string | undefined | null): boolean {
+  if (typeof filename !== "string") return false;
+  const lower = filename.trim().toLowerCase();
+  return lower.endsWith(".dwg") || lower.endsWith(".dxf");
+}
+
 function validateMissionUploadFile(
   file: DocumentPickerAsset,
-): { isDwg: boolean } {
+): { isDrawing: boolean; isDwg: boolean; isDxf: boolean; isTxt: boolean } {
   const filename =
     file.name?.trim() ?? "";
 
@@ -733,21 +793,24 @@ function validateMissionUploadFile(
 
   const lower = filename.toLowerCase();
   const isCsv = lower.endsWith(".csv");
+  const isTxt = lower.endsWith(".txt");
   const isDwg = lower.endsWith(".dwg");
+  const isDxf = lower.endsWith(".dxf");
+  const isDrawing = isDwg || isDxf;
 
-  if (!filename || (!isCsv && !isDwg)) {
+  if (!filename || (!isCsv && !isTxt && !isDrawing)) {
     throw new Error(
-      "Please select a valid CSV or DWG mission file.",
+      "Please select a valid CSV, TXT, DWG, or DXF mission file.",
     );
   }
 
-  if (isDwg && typeof file.size === "number" && file.size > DWG_MAX_UPLOAD_BYTES) {
+  if (typeof file.size === "number" && file.size > DWG_MAX_UPLOAD_BYTES) {
     throw new Error(
-      "The selected DWG drawing exceeds the 30 MB upload limit.",
+      "The selected mission file exceeds the 30 MB upload limit.",
     );
   }
 
-  return { isDwg };
+  return { isDrawing, isDwg, isDxf, isTxt };
 }
 
 // ── Mission upload ────────────────────────────────────────────────────────────
@@ -763,7 +826,7 @@ export async function uploadMissionCsv(
     triggerDistanceM,
   } = options;
 
-  const { isDwg } = validateMissionUploadFile(file);
+  const { isDrawing, isDwg, isDxf, isTxt } = validateMissionUploadFile(file);
 
   if (
     extensionMode !== "ENABLE" &&
@@ -799,6 +862,21 @@ export async function uploadMissionCsv(
   const formData =
     new FormData();
 
+  const fallbackName = isDwg
+    ? "drawing.dwg"
+    : isDxf
+      ? "drawing.dxf"
+      : isTxt
+        ? "mission.txt"
+        : "mission.csv";
+  const fallbackMime = isDwg
+    ? "application/acad"
+    : isDxf
+      ? "application/dxf"
+      : isTxt
+        ? "text/plain"
+        : "text/csv";
+
   /**
    * React Native fetch accepts this URI-based file object.
    * The `any` cast is required because browser FormData typings expect Blob,
@@ -808,16 +886,12 @@ export async function uploadMissionCsv(
     "file",
     {
       uri: file.uri,
-      name:
-        file.name ||
-        (isDwg ? "drawing.dwg" : "mission.csv"),
-      type:
-        file.mimeType ||
-        (isDwg ? "application/acad" : "text/csv"),
+      name: file.name || fallbackName,
+      type: file.mimeType || fallbackMime,
     } as any,
   );
 
-  if (isDwg && typeof zone === "string" && zone.trim().length > 0) {
+  if (typeof zone === "string" && zone.trim().length > 0) {
     formData.append("zone", zone.trim().toUpperCase());
   }
 
@@ -856,7 +930,7 @@ export async function uploadMissionCsv(
     PX4_MISSION.UPLOAD,
     formData,
     {
-      timeoutMs: isDwg ? DWG_UPLOAD_TIMEOUT_MS : 60_000,
+      timeoutMs: isDrawing ? DWG_UPLOAD_TIMEOUT_MS : 60_000,
     },
   );
 }
@@ -1092,11 +1166,43 @@ export async function saveMissionDefaults(): Promise<MissionControlResponse> {
   return apiPost<MissionControlResponse>(PX4_MISSION.DEFAULTS);
 }
 
-export async function startMission(missionId?: string):
-Promise<MissionControlResponse> {
+export interface StartMissionOptions {
+  mission_id?: string;
+  start_pile?: string;
+  start_index?: number;
+}
+
+export async function startMission(
+  missionIdOrOptions?: string | StartMissionOptions,
+): Promise<MissionControlResponse> {
+  let body: Record<string, unknown> | undefined;
+  if (typeof missionIdOrOptions === "string" && missionIdOrOptions) {
+    body = { mission_id: missionIdOrOptions };
+  } else if (missionIdOrOptions && typeof missionIdOrOptions === "object") {
+    const { mission_id, start_pile, start_index } = missionIdOrOptions;
+    if (start_pile && start_index !== undefined) {
+      throw new Error("Send either start_pile or start_index, not both.");
+    }
+    const next: Record<string, unknown> = {};
+    if (mission_id) next.mission_id = mission_id;
+    if (start_pile) next.start_pile = start_pile;
+    if (start_index !== undefined) next.start_index = start_index;
+    if (Object.keys(next).length > 0) body = next;
+  }
   return apiPost<MissionControlResponse>(
     PX4_MISSION.START,
-    missionId ? { mission_id: missionId } : undefined,
+    body,
+    { timeoutMs: 35_000 },
+  );
+}
+
+/** Answer the end-of-run not-run points question (POST /api/mission/not-run). */
+export async function sendNotRunDecision(
+  mark: boolean,
+): Promise<MissionControlResponse> {
+  return apiPost<MissionControlResponse>(
+    PX4_MISSION.NOT_RUN,
+    { mark },
     { timeoutMs: 35_000 },
   );
 }

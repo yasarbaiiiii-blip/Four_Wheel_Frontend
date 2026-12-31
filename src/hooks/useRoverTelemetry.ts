@@ -700,15 +700,30 @@ export interface RoverServices {
   ) => () => void;
   controlServo: (servoId: number, angle: number) => Promise<ServiceResponse>;
   getTTSStatus: () => Promise<
-    ServiceResponse & { enabled?: boolean; engine?: string; language?: string }
+    ServiceResponse & {
+      enabled?: boolean;
+      engine?: string;
+      language?: string;
+      gender?: string;
+      audio_device?: string | null;
+      running?: boolean;
+      queued?: number;
+      last_error?: string | null;
+    }
   >;
   controlTTS: (
     enabled: boolean
   ) => Promise<ServiceResponse & { enabled?: boolean }>;
   testTTS: (message?: string) => Promise<ServiceResponse>;
+  getTTSLanguages: () => Promise<
+    ServiceResponse & { languages?: Array<{ code: string; name: string }> }
+  >;
   setTTSLanguage: (language: string) => Promise<ServiceResponse>;
   getTTSGender: () => Promise<ServiceResponse & { gender?: string }>;
   setTTSGender: (gender: "male" | "female") => Promise<ServiceResponse>;
+  setTTSDevice: (
+    audioDevice: string
+  ) => Promise<ServiceResponse & { audio_device?: string }>;
   getMissionServoConfig: () => Promise<
     ServiceResponse & {
       servo_channel?: number;
@@ -2653,7 +2668,16 @@ if (envelope.within_test_tolerance !== undefined) {
       // /api/tts/*, same contract as NRP_ROS). Settings persist on the rover.
       getTTSStatus: () =>
         getService<
-          ServiceResponse & { enabled?: boolean; engine?: string; language?: string }
+          ServiceResponse & {
+            enabled?: boolean;
+            engine?: string;
+            language?: string;
+            gender?: string;
+            audio_device?: string | null;
+            running?: boolean;
+            queued?: number;
+            last_error?: string | null;
+          }
         >(PX4_TTS.STATUS),
       controlTTS: (enabled: boolean) =>
         postService(PX4_TTS.CONTROL, { enabled }) as Promise<
@@ -2661,12 +2685,20 @@ if (envelope.within_test_tolerance !== undefined) {
         >,
       testTTS: (message?: string) =>
         postService(PX4_TTS.TEST, message ? { message } : {}),
+      getTTSLanguages: () =>
+        getService<
+          ServiceResponse & { languages?: Array<{ code: string; name: string }> }
+        >(PX4_TTS.LANGUAGES),
       setTTSLanguage: (language: string) =>
         postService(PX4_TTS.LANGUAGE, { language }),
       getTTSGender: () =>
         getService<ServiceResponse & { gender?: string }>(PX4_TTS.GENDER),
       setTTSGender: (gender: "male" | "female") =>
         postService(PX4_TTS.GENDER, { gender }),
+      setTTSDevice: (audioDevice: string) =>
+        postService(PX4_TTS.DEVICE, { audio_device: audioDevice }) as Promise<
+          ServiceResponse & { audio_device?: string }
+        >,
       // NRP_ROS LEGACY DISABLED — servo PWM, mission config socket, LED, bulk MAVLink params
       controlServo: () => nrpRosLegacyDisabled("controlServo"),
       updateMissionParameters: () =>

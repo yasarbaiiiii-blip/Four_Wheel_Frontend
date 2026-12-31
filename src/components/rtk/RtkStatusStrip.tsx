@@ -53,9 +53,14 @@ function lastPathPart(path: string | null | undefined): string {
 function sourceText(view: RtkControlViewModel): string {
   if (view.correctionSource === "LORA") {
     const lora = view.sourceSettings;
-    return `LoRa · ${lastPathPart(lora?.lora_serial_device)} @ ${
-      lora?.lora_serial_baud ?? "—"
-    }`;
+    const port = view.loraRuntime?.device
+      ? lastPathPart(view.loraRuntime.device)
+      : lora?.lora_serial_device
+        ? lastPathPart(lora.lora_serial_device)
+        : lora?.lora_port_auto
+          ? "AUTO"
+          : "no port";
+    return `LoRa · ${port} @ ${lora?.lora_serial_baud ?? "—"}`;
   }
   if (view.correctionSource === "NTRIP") {
     return `NTRIP · ${view.activeProfile?.mountpoint ?? "no active profile"}`;
@@ -75,6 +80,34 @@ export const RtkStatusStrip: React.FC<Props> = ({ view }) => {
           Desired {asText(view.desiredState)} · Manager {asText(view.managerState)}
         </Text>
       </View>
+
+      {view.loraStatusMessage ? (
+        <View
+          style={[
+            styles.loraBanner,
+            view.loraRuntime?.receiving_corrections
+              ? styles.loraBannerOk
+              : view.loraRuntime?.radio_found
+                ? styles.loraBannerWait
+                : styles.loraBannerWarn,
+          ]}
+        >
+          <Text
+            style={[
+              styles.loraBannerText,
+              view.loraRuntime?.receiving_corrections
+                ? styles.loraBannerTextOk
+                : styles.loraBannerTextWarn,
+            ]}
+          >
+            {view.loraStatusMessage}
+            {view.loraRuntime?.receiving_corrections &&
+            view.correctionAgeSec != null
+              ? ` (${formatAge(view.correctionAgeSec)})`
+              : ""}
+          </Text>
+        </View>
+      ) : null}
 
       <View style={styles.grid}>
         <Metric label="Source" value={sourceText(view)} />
@@ -178,5 +211,33 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "800",
     marginTop: 2,
+  },
+  loraBanner: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  loraBannerOk: {
+    backgroundColor: "#E6F8F1",
+    borderColor: "#A7F3D0",
+  },
+  loraBannerWait: {
+    backgroundColor: "#FFFBEB",
+    borderColor: "#FDE68A",
+  },
+  loraBannerWarn: {
+    backgroundColor: "#FEF2F2",
+    borderColor: "#FECACA",
+  },
+  loraBannerText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  loraBannerTextOk: {
+    color: "#047857",
+  },
+  loraBannerTextWarn: {
+    color: "#B45309",
   },
 });

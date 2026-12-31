@@ -15,6 +15,7 @@ import type {
   RtkErrorReason,
   RtkGnssSolution,
   RtkGgaTelemetry,
+  RtkLoraRuntimeStatus,
   RtkManagerState,
   RtkProfile,
   RtkStatus,
@@ -86,7 +87,11 @@ export interface RtkControlViewModel {
   /** Saved backend source; NTRIP when an older backend omits it. */
   correctionSource: RtkCorrectionSourceName | null;
   sourceSettings: RtkCorrectionSource | null;
-  /** LoRa has the ports it needs to start (radio, plus output if direct). */
+  /** Running source and live LoRa radio status from the C++ LORA backend. */
+  runningSource: RtkCorrectionSourceName | null;
+  loraRuntime: RtkLoraRuntimeStatus | null;
+  loraStatusMessage: string | null;
+  /** LoRa has the ports it needs to start (radio or AUTO, plus output if custom). */
   loraConfigured: boolean;
   loraProblem: string | null;
   canStart: boolean;
@@ -127,6 +132,9 @@ const IDLE_VIEW: RtkControlViewModel = {
   activeProfileId: null,
   correctionSource: null,
   sourceSettings: null,
+  runningSource: null,
+  loraRuntime: null,
+  loraStatusMessage: null,
   loraConfigured: false,
   loraProblem: null,
   canStart: false,
@@ -147,13 +155,30 @@ export function loraStartProblem(
   if (!source) {
     return "LoRa settings not loaded";
   }
-  if (!source.lora_serial_device) {
+  const autoSupported = source.lora_port_auto === true;
+  if (!source.lora_serial_device && !autoSupported) {
     return "Select the LoRa radio port";
   }
   if (source.lora_direct_inject && !source.lora_direct_serial_device) {
     return "Select the GNSS receiver output port";
   }
   return null;
+}
+
+export function deriveLoraStatusMessage(
+  runningSource: RtkCorrectionSourceName | null,
+  lora: RtkLoraRuntimeStatus | null,
+): string | null {
+  if (runningSource !== "LORA" || !lora) {
+    return null;
+  }
+  if (!lora.radio_found) {
+    return "LoRa radio not found: plug it into the Jetson USB";
+  }
+  if (!lora.receiving_corrections) {
+    return "LoRa radio found, waiting for corrections from the base";
+  }
+  return "LoRa corrections OK";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -356,6 +381,12 @@ export function toRtkControlView(
   const sourceSettings = status.correction_source ?? null;
   const correctionSource: RtkCorrectionSourceName =
     sourceSettings?.source === "LORA" ? "LORA" : "NTRIP";
+  const runningSource: RtkCorrectionSourceName | null =
+    status.running_source === "LORA" || status.running_source === "NTRIP"
+      ? status.running_source
+      : null;
+  const loraRuntime = status.lora ?? null;
+  const loraStatusMessage = deriveLoraStatusMessage(runningSource, loraRuntime);
   const loraProblem =
     correctionSource === "LORA" ? loraStartProblem(sourceSettings) : null;
   const loraConfigured = correctionSource === "LORA" && loraProblem == null;
@@ -428,6 +459,9 @@ export function toRtkControlView(
     activeProfileId: status.persisted?.active_profile_id ?? null,
     correctionSource,
     sourceSettings,
+    runningSource,
+    loraRuntime,
+    loraStatusMessage,
     loraConfigured,
     loraProblem,
     canStart,

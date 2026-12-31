@@ -7,6 +7,13 @@ export const RPP_RETRY_LABELS: Readonly<Record<string, string>> = {
   RETRY_REVERSE: "Reversing to retry the point…",
   RETRY_PIVOT: "Aligning…",
   RETRY_DRIVE: "Re-marking the point…",
+  ARM_RETREAT_REVERSE: "Retrying",
+  ARM_RETURN_FORWARD: "Retrying",
+  ARM_FORWARD_ALIGN: "Retrying",
+  ARM_FORWARD: "Retrying",
+  ARM_PIVOT: "Retrying",
+  ARM_REVERSE: "Retrying",
+  ARM_DONE: "Retrying",
 };
 
 export const IDLE_MISSION_STATES: ReadonlySet<string> = new Set([
@@ -26,6 +33,7 @@ export function getRppRetryStatusLabel(
   if (typeof controlMode !== "string") return null;
   const normalized = controlMode.trim().toUpperCase();
   if (!normalized) return null;
+  if (normalized.startsWith("ARM_")) return "Retrying";
   return RPP_RETRY_LABELS[normalized] ?? null;
 }
 

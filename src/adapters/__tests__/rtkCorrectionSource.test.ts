@@ -157,6 +157,50 @@ describe("correction source in the RTK view", () => {
     expect(view.disabledReason).toBe("Select the LoRa radio port");
   });
 
+  it("allows LoRa start with null radio port when backend supports AUTO", () => {
+    const view = toRtkControlView(
+      status({
+        source: lora({
+          lora_serial_device: null,
+          lora_port_auto: true,
+          lora_direct_inject: false,
+          lora_direct_serial_device: null,
+        }),
+        activeProfile: null,
+      }),
+    );
+    expect(view.loraConfigured).toBe(true);
+    expect(view.canStart).toBe(true);
+    expect(view.disabledReason).toBeNull();
+  });
+
+  it("derives readable LoRa status messages from running_source and lora", () => {
+    const base = status({ source: lora({ lora_port_auto: true, lora_serial_device: null }), desired: "RUNNING" });
+    expect(
+      toRtkControlView({
+        ...base,
+        running_source: "LORA",
+        lora: { running: true, device: null, radio_found: false, receiving_corrections: false },
+      }).loraStatusMessage,
+    ).toBe("LoRa radio not found: plug it into the Jetson USB");
+
+    expect(
+      toRtkControlView({
+        ...base,
+        running_source: "LORA",
+        lora: { running: true, device: RADIO, radio_found: true, receiving_corrections: false },
+      }).loraStatusMessage,
+    ).toBe("LoRa radio found, waiting for corrections from the base");
+
+    expect(
+      toRtkControlView({
+        ...base,
+        running_source: "LORA",
+        lora: { running: true, device: RADIO, radio_found: true, receiving_corrections: true },
+      }).loraStatusMessage,
+    ).toBe("LoRa corrections OK");
+  });
+
   it("requires the receiver port only for direct output", () => {
     const direct = toRtkControlView(
       status({ source: lora({ lora_direct_serial_device: null }) }),

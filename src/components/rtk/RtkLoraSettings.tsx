@@ -54,8 +54,8 @@ function draftFrom(
 ): Draft {
   return {
     radio: settings?.lora_serial_device ?? null,
-    baud: settings?.lora_serial_baud ?? 57600,
-    direct: settings?.lora_direct_inject ?? true,
+    baud: settings?.lora_serial_baud ?? 115200,
+    direct: settings?.lora_direct_inject ?? false,
     output: settings?.lora_direct_serial_device ?? suggestedOutput ?? null,
   };
 }
@@ -101,6 +101,7 @@ export const RtkLoraSettings: React.FC<Props> = ({
   const loraInUse = savedSource === "LORA";
   const running = desiredState === "RUNNING";
   const controlsDisabled = busy || disabled;
+  const autoPortSupported = settings?.lora_port_auto !== undefined;
 
   const radioPorts = useMemo(
     () => ports.filter((port) => port.role !== "gnss_receiver"),
@@ -118,11 +119,11 @@ export const RtkLoraSettings: React.FC<Props> = ({
     draft.direct !== settings.lora_direct_inject ||
     (draft.direct && draft.output !== settings.lora_direct_serial_device);
 
-  const formProblem = !draft.radio
+  const formProblem = !draft.radio && !autoPortSupported
     ? "Select the LoRa radio port"
     : draft.direct && !draft.output
       ? "Select the GNSS receiver output port"
-      : draft.direct && draft.output === draft.radio
+      : draft.direct && draft.radio && draft.output === draft.radio
         ? "Radio and output must be different ports"
         : null;
 
@@ -239,6 +240,29 @@ export const RtkLoraSettings: React.FC<Props> = ({
         {!portsLoading && radioPorts.length === 0 && !portsError ? (
           <Text style={styles.empty}>No serial ports found on the rover.</Text>
         ) : null}
+        {autoPortSupported ? (
+          <Pressable
+            onPress={() => setDraft((d) => ({ ...d, radio: null }))}
+            disabled={controlsDisabled}
+            accessibilityRole="button"
+            accessibilityState={{
+              selected: draft.radio === null,
+              disabled: controlsDisabled,
+            }}
+            style={[
+              styles.port,
+              draft.radio === null && styles.portSelected,
+              controlsDisabled && styles.disabled,
+            ]}
+          >
+            <Text style={styles.portLabel} numberOfLines={1}>
+              Automatic (recommended)
+            </Text>
+            <Text style={styles.portPath} numberOfLines={1}>
+              Rover finds the LoRa radio on its USB ports by itself
+            </Text>
+          </Pressable>
+        ) : null}
         {radioPorts.map((port) =>
           renderPort(port, port.path === draft.radio, () =>
             setDraft((d) => ({ ...d, radio: port.path })),
@@ -273,9 +297,9 @@ export const RtkLoraSettings: React.FC<Props> = ({
 
         <View style={styles.switchRow}>
           <View style={styles.switchCopy}>
-            <Text style={styles.section}>Output direct to GNSS receiver</Text>
+            <Text style={styles.section}>Custom receiver output port</Text>
             <Text style={styles.hint}>
-              Off = inject through MAVROS / PX4 instead.
+              Off = use the default Septentrio corrections port (230400 baud).
             </Text>
           </View>
           <Switch
@@ -330,7 +354,7 @@ export const RtkLoraSettings: React.FC<Props> = ({
               (controlsDisabled || !dirty) && styles.disabled,
             ]}
           >
-            <Text style={styles.actionText}>Save</Text>
+            <Text style={styles.secondaryActionText}>Save</Text>
           </Pressable>
         )}
         {!loraInUse ? (
@@ -343,7 +367,7 @@ export const RtkLoraSettings: React.FC<Props> = ({
               (controlsDisabled || !dirty) && styles.disabled,
             ]}
           >
-            <Text style={styles.actionText}>Save only</Text>
+            <Text style={styles.secondaryActionText}>Save only</Text>
           </Pressable>
         ) : null}
         <Pressable
@@ -562,6 +586,11 @@ const styles = StyleSheet.create({
   },
   actionText: {
     color: "#FFFFFF",
+    fontWeight: "800",
+    fontSize: 13,
+  },
+  secondaryActionText: {
+    color: "#10244B",
     fontWeight: "800",
     fontSize: 13,
   },

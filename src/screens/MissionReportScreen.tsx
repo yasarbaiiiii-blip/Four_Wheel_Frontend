@@ -172,10 +172,12 @@ import {
   stopMission,
   answerMarking,
   sendFailDecision,
+  sendNotRunDecision,
   getMissionExtension,
   captureWaypoint,
   type FailDecisionAction,
   type FailDecisionInfo,
+  type StartMissionOptions,
   type MissionRuntimeState,
   type RemoteState,
   type CanonicalMissionReport,
@@ -238,6 +240,8 @@ import { MissionExportSheet } from "../components/missionreport/MissionExportShe
 import { MissionToolsActionTrio } from "../components/missionreport/MissionToolsActionTrio";
 import { MarkingQuestionBanner } from "../components/missionreport/MarkingQuestionBanner";
 import { FailedPointDialog } from "../components/missionreport/FailedPointDialog";
+import { MissionStartChoiceModal } from "../components/missionreport/MissionStartChoiceModal";
+import { NotRunQuestionModal } from "../components/missionreport/NotRunQuestionModal";
 import MissionReportExport from "../components/missionreport/MissionReportExport";
 import { FilenamePromptModal } from "../components/shared/FilenamePromptModal";
 import { normalizeExportFilename } from "../utils/filenameSanitize";
@@ -3270,7 +3274,7 @@ export default function MissionReportScreen({
   // The backend owns readiness, RPP installation and PX4 authorization. Neither
   // locally edited waypoints nor stale trajectory-preview flags can grant or
   // veto motion. Do not PREPARE, RESTORE, LOAD or change mode inside START.
-  const handleStart = async () => {
+  const handleStart = async (startOptions?: StartMissionOptions) => {
     if (!mountedRef.current) {
       return { success: false, message: "Mission screen is not active." };
     }
@@ -3352,7 +3356,11 @@ export default function MissionReportScreen({
       logMissionStartTiming(attemptId, "backend_phase", "loaded_ready");
       logMissionStartTiming(attemptId, "start_post_sent");
       console.log("[MissionReportScreen] START for Jetson loaded mission", missionId);
-      const response = await startMission(missionId);
+      const response = await startMission(
+        startOptions
+          ? { mission_id: missionId, ...startOptions }
+          : missionId,
+      );
       if (superseded()) return stoppedDuringStart();
       logMissionStartTiming(
         attemptId,
@@ -3672,6 +3680,39 @@ export default function MissionReportScreen({
       };
     }
   };
+
+  const [showStartChoice, setShowStartChoice] = useState(false);
+  const [startChoiceError, setStartChoiceError] = useState<string | null>(null);
+  const [isSendingNotRun, setIsSendingNotRun] = useState(false);
+  const [notRunError, setNotRunError] = useState<string | null>(null);
+
+  const handleNotRunDecision = useCallback(
+    async (mark: boolean) => {
+      if (isSendingNotRun) return;
+      setIsSendingNotRun(true);
+      setNotRunError(null);
+      try {
+        const response = await sendNotRunDecision(mark);
+        if (response?.mission) {
+          setBackendMission(response.mission, { fresh: true });
+        } else {
+          void refreshBackendMission();
+        }
+        if (!response?.success) {
+          setNotRunError(
+            response?.message || "Could not send not-run decision.",
+          );
+        }
+      } catch (err: any) {
+        setNotRunError(
+          err?.message || "Failed to send not-run decision.",
+        );
+      } finally {
+        setIsSendingNotRun(false);
+      }
+    },
+    [isSendingNotRun, refreshBackendMission, setBackendMission],
+  );
 
   const [isSendingFailDecision, setIsSendingFailDecision] = useState(false);
   const handleFailDecision = useCallback(
@@ -5883,7 +5924,14 @@ export default function MissionReportScreen({
           onOpenExtension={() => setShowExtensionDialog(true)}
           runEnd={canonicalMissionReport?.run_end || backendMission?.run_end}
           statement={canonicalMissionReport?.statement}
-          onStart={() => handleStart()}
+          onStart={() => {
+            if (backendMission?.start_choice_available === true) {
+              setStartChoiceError(null);
+              setShowStartChoice(true);
+              return Promise.resolve({ success: true });
+            }
+            return handleStart();
+          }}
           onPause={() => handlePause()}
           onResume={() => handleResume()}
           onStop={() => handleStop()}
@@ -6171,6 +6219,71 @@ export default function MissionReportScreen({
         }
         onDecide={handleFailDecision}
         isSubmitting={isSendingFailDecision}
+      />
+
+      {/* Start Point Selection Modal (Nearest / P1 / Pile # / Pick on map) */}
+      <MissionStartChoiceModal
+        visible={showStartChoice && backendMission?.start_choice_available === true}
+        suggestion={backendMission?.start_suggestion ?? null}
+        busy={isStartingMission}
+        errorMessage={startChoiceError}
+        onStart={async (options) => {
+          setStartChoiceError(null);
+          const result = await handleStart(options);
+          if (result?.success) {
+            setShowStartChoice(false);
+          } else if (result?.message) {
+            setStartChoiceError(result.message);
+          }
+        }}
+        onPickOnMap={() => {
+          setShowStartChoice(false);
+          setStartChoiceError(null);
+          showNotification(
+            "info",
+            "Pick Start Pile",
+            "Tap a pile on the map or enter its name/number in START.",
+            5000,
+          );
+        }}
+        onCancel={() => {
+          setShowStartChoice(false);
+          setStartChoiceError(null);
+        }}
+      />
+
+      {/* NOT_RUN summary badge shown when earlier points were not run */}
+      {(backendMission?.not_run?.count ?? 0) > 0 &&
+      backendMission?.asking_not_run !== true ? (
+        <View
+          style={{
+            position: "absolute",
+            top: 12,
+            right: 12,
+            backgroundColor: "rgba(109, 40, 217, 0.92)",
+            borderColor: "#A78BFA",
+            borderWidth: 1,
+            borderRadius: 999,
+            paddingHorizontal: 12,
+            paddingVertical: 5,
+          }}
+        >
+          <Text style={{ color: "#F5F3FF", fontSize: 11, fontWeight: "700" }}>
+            NOT_RUN: {backendMission?.not_run?.count}
+          </Text>
+        </View>
+      ) : null}
+
+      {/* End-of-Run Not-Run Points Question */}
+      <NotRunQuestionModal
+        visible={backendMission?.asking_not_run === true}
+        notRun={backendMission?.not_run ?? null}
+        busy={isSendingNotRun}
+        errorMessage={notRunError}
+        onAnswer={handleNotRunDecision}
+        onStop={async () => {
+          await handleStop();
+        }}
       />
     </SafeAreaView>
   );
