@@ -20,14 +20,39 @@ export interface ValidationError {
  * - Null island check (0,0)
  * - Optional field validation
  */
+const MAX_VALIDATION_ERRORS = 50;
+const MAX_VALIDATION_WARNINGS = 50;
+
 export const validateWaypoints = (waypoints: PathPlanWaypoint[]): ValidationError[] => {
     const errors: ValidationError[] = [];
     const seenCoordinates = new Set<string>();
+    let errorCount = 0;
+    let warningCount = 0;
+    let suppressedErrors = 0;
+    let suppressedWarnings = 0;
+
+    const pushError = (err: ValidationError) => {
+        if (err.type === 'error') {
+            errorCount += 1;
+            if (errorCount <= MAX_VALIDATION_ERRORS) {
+                errors.push(err);
+            } else {
+                suppressedErrors += 1;
+            }
+        } else {
+            warningCount += 1;
+            if (warningCount <= MAX_VALIDATION_WARNINGS) {
+                errors.push(err);
+            } else {
+                suppressedWarnings += 1;
+            }
+        }
+    };
 
     waypoints.forEach((wp, idx) => {
         // 1. Type checks for latitude
         if (typeof wp.lat !== 'number' || isNaN(wp.lat)) {
-            errors.push({
+            pushError({
                 waypointIndex: idx,
                 type: 'error',
                 code: 'INVALID_LAT',
@@ -38,7 +63,7 @@ export const validateWaypoints = (waypoints: PathPlanWaypoint[]): ValidationErro
 
         // 2. Type checks for longitude
         if (typeof wp.lon !== 'number' || isNaN(wp.lon)) {
-            errors.push({
+            pushError({
                 waypointIndex: idx,
                 type: 'error',
                 code: 'INVALID_LON',
@@ -49,7 +74,7 @@ export const validateWaypoints = (waypoints: PathPlanWaypoint[]): ValidationErro
 
         // 3. Range checks for latitude
         if (typeof wp.lat === 'number' && !isNaN(wp.lat) && Math.abs(wp.lat) > 90) {
-            errors.push({
+            pushError({
                 waypointIndex: idx,
                 type: 'error',
                 code: 'LAT_OUT_OF_RANGE',
@@ -60,7 +85,7 @@ export const validateWaypoints = (waypoints: PathPlanWaypoint[]): ValidationErro
 
         // 4. Range checks for longitude
         if (typeof wp.lon === 'number' && !isNaN(wp.lon) && Math.abs(wp.lon) > 180) {
-            errors.push({
+            pushError({
                 waypointIndex: idx,
                 type: 'error',
                 code: 'LON_OUT_OF_RANGE',
@@ -71,7 +96,7 @@ export const validateWaypoints = (waypoints: PathPlanWaypoint[]): ValidationErro
 
         // 5. Altitude validation (REQUIRED parameter)
         if (wp.alt === undefined || wp.alt === null) {
-            errors.push({
+            pushError({
                 waypointIndex: idx,
                 type: 'error',
                 code: 'MISSING_ALTITUDE',
@@ -79,7 +104,7 @@ export const validateWaypoints = (waypoints: PathPlanWaypoint[]): ValidationErro
                 value: wp.alt
             });
         } else if (typeof wp.alt !== 'number' || isNaN(wp.alt)) {
-            errors.push({
+            pushError({
                 waypointIndex: idx,
                 type: 'error',
                 code: 'INVALID_ALTITUDE',
@@ -87,7 +112,7 @@ export const validateWaypoints = (waypoints: PathPlanWaypoint[]): ValidationErro
                 value: wp.alt
             });
         } else if (wp.alt < 0) {
-            errors.push({
+            pushError({
                 waypointIndex: idx,
                 type: 'warning',
                 code: 'NEGATIVE_ALTITUDE',
@@ -95,7 +120,7 @@ export const validateWaypoints = (waypoints: PathPlanWaypoint[]): ValidationErro
                 value: wp.alt
             });
         } else if (wp.alt > 10000) {
-            errors.push({
+            pushError({
                 waypointIndex: idx,
                 type: 'warning',
                 code: 'ALTITUDE_UNUSUALLY_HIGH',
@@ -103,7 +128,7 @@ export const validateWaypoints = (waypoints: PathPlanWaypoint[]): ValidationErro
                 value: wp.alt
             });
         } else if (wp.alt === 0) {
-            errors.push({
+            pushError({
                 waypointIndex: idx,
                 type: 'warning',
                 code: 'ZERO_ALTITUDE',
@@ -118,7 +143,7 @@ export const validateWaypoints = (waypoints: PathPlanWaypoint[]): ValidationErro
             typeof wp.lon === 'number' && !isNaN(wp.lon)) {
             const coordKey = `${wp.lat.toFixed(6)},${wp.lon.toFixed(6)}`;
             if (seenCoordinates.has(coordKey)) {
-                errors.push({
+                pushError({
                     waypointIndex: idx,
                     type: 'warning',
                     code: 'DUPLICATE_WAYPOINT',
@@ -131,7 +156,7 @@ export const validateWaypoints = (waypoints: PathPlanWaypoint[]): ValidationErro
 
         // 7. Null island check (0,0)
         if (wp.lat === 0 && wp.lon === 0) {
-            errors.push({
+            pushError({
                 waypointIndex: idx,
                 type: 'warning',
                 code: 'NULL_ISLAND',
@@ -185,6 +210,22 @@ export const validateWaypoints = (waypoints: PathPlanWaypoint[]): ValidationErro
         });
         */
     });
+
+    if (suppressedErrors > 0) {
+        errors.push({
+            type: 'error',
+            code: 'ERRORS_TRUNCATED',
+            message: `... and ${suppressedErrors} more error(s) (showing first ${MAX_VALIDATION_ERRORS})`
+        });
+    }
+
+    if (suppressedWarnings > 0) {
+        errors.push({
+            type: 'warning',
+            code: 'WARNINGS_TRUNCATED',
+            message: `... and ${suppressedWarnings} more warning(s) (showing first ${MAX_VALIDATION_WARNINGS})`
+        });
+    }
 
     return errors;
 };

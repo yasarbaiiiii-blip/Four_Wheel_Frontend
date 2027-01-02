@@ -33,6 +33,7 @@ import {
   AppState,
   Animated,
   Easing,
+  FlatList,
   ScrollView,
   TouchableOpacity,
   useWindowDimensions,
@@ -288,7 +289,8 @@ type WpStatus = {
     | "mission_end"
     | "failed"
     | "aborted"
-    | "stopped";
+    | "stopped"
+    | "not_run";
   timestamp?: string;
   pile?: string | number;
   rowNo?: string | number;
@@ -3681,6 +3683,12 @@ export default function MissionReportScreen({
     }
   };
 
+  const effectiveAskingNotRun = backendMission?.asking_not_run === true;
+  const effectiveNotRun = backendMission?.not_run ?? null;
+  const effectiveStartChoiceAvailable =
+    backendMission?.start_choice_available === true;
+  const effectiveStartSuggestion = backendMission?.start_suggestion ?? null;
+
   const [showStartChoice, setShowStartChoice] = useState(false);
   const [startChoiceError, setStartChoiceError] = useState<string | null>(null);
   const [isSendingNotRun, setIsSendingNotRun] = useState(false);
@@ -5925,7 +5933,7 @@ export default function MissionReportScreen({
           runEnd={canonicalMissionReport?.run_end || backendMission?.run_end}
           statement={canonicalMissionReport?.statement}
           onStart={() => {
-            if (backendMission?.start_choice_available === true) {
+            if (effectiveStartChoiceAvailable) {
               setStartChoiceError(null);
               setShowStartChoice(true);
               return Promise.resolve({ success: true });
@@ -6223,8 +6231,8 @@ export default function MissionReportScreen({
 
       {/* Start Point Selection Modal (Nearest / P1 / Pile # / Pick on map) */}
       <MissionStartChoiceModal
-        visible={showStartChoice && backendMission?.start_choice_available === true}
-        suggestion={backendMission?.start_suggestion ?? null}
+        visible={showStartChoice && effectiveStartChoiceAvailable}
+        suggestion={effectiveStartSuggestion}
         busy={isStartingMission}
         errorMessage={startChoiceError}
         onStart={async (options) => {
@@ -6253,8 +6261,7 @@ export default function MissionReportScreen({
       />
 
       {/* NOT_RUN summary badge shown when earlier points were not run */}
-      {(backendMission?.not_run?.count ?? 0) > 0 &&
-      backendMission?.asking_not_run !== true ? (
+      {(effectiveNotRun?.count ?? 0) > 0 && !effectiveAskingNotRun ? (
         <View
           style={{
             position: "absolute",
@@ -6269,15 +6276,15 @@ export default function MissionReportScreen({
           }}
         >
           <Text style={{ color: "#F5F3FF", fontSize: 11, fontWeight: "700" }}>
-            NOT_RUN: {backendMission?.not_run?.count}
+            NOT_RUN: {effectiveNotRun?.count}
           </Text>
         </View>
       ) : null}
 
       {/* End-of-Run Not-Run Points Question */}
       <NotRunQuestionModal
-        visible={backendMission?.asking_not_run === true}
-        notRun={backendMission?.not_run ?? null}
+        visible={effectiveAskingNotRun}
+        notRun={effectiveNotRun}
         busy={isSendingNotRun}
         errorMessage={notRunError}
         onAnswer={handleNotRunDecision}
@@ -7325,9 +7332,10 @@ function MissionActivityExperience({
   const hasElevation = typeof liveElevation === "number" && Number.isFinite(liveElevation);
 
   const { end: endEditing } = editHistory;
+  const MAX_EDITABLE_WAYPOINTS = 2000;
 
   const openPointsPanel = useCallback(() => {
-    if (!editHistory.isEditing) {
+    if (!editHistory.isEditing && waypoints.length <= MAX_EDITABLE_WAYPOINTS) {
       editHistory.begin(waypoints.map((point) => ({ ...point })));
     }
     setIsDeleteSelectMode(false);
@@ -7364,6 +7372,14 @@ function MissionActivityExperience({
       onNotify?.("info", "Editing unavailable", editBlocked);
       return;
     }
+    if (waypoints.length > MAX_EDITABLE_WAYPOINTS) {
+      onNotify?.(
+        "info",
+        "Large mission",
+        `In-app editing is disabled above ${MAX_EDITABLE_WAYPOINTS} points to prevent memory overload.`,
+      );
+      return;
+    }
     if (!editHistory.isEditing) {
       editHistory.begin(waypoints.map((point) => ({ ...point })));
     }
@@ -7380,6 +7396,14 @@ function MissionActivityExperience({
   const handleStartMovePointMode = useCallback(() => {
     if (editBlocked) {
       onNotify?.("info", "Editing unavailable", editBlocked);
+      return;
+    }
+    if (waypoints.length > MAX_EDITABLE_WAYPOINTS) {
+      onNotify?.(
+        "info",
+        "Large mission",
+        `In-app editing is disabled above ${MAX_EDITABLE_WAYPOINTS} points to prevent memory overload.`,
+      );
       return;
     }
     if (!editHistory.isEditing) {
@@ -7504,6 +7528,14 @@ function MissionActivityExperience({
     }
     if (editBlocked) {
       onNotify?.("info", "Editing unavailable", editBlocked);
+      return;
+    }
+    if (waypoints.length > MAX_EDITABLE_WAYPOINTS) {
+      onNotify?.(
+        "info",
+        "Large mission",
+        `In-app editing is disabled above ${MAX_EDITABLE_WAYPOINTS} points to prevent memory overload.`,
+      );
       return;
     }
     setIsAddPointMode(false);
@@ -8100,12 +8132,24 @@ function MissionActivityExperience({
             <View style={[fieldExperienceStyles.activityStateBadge, isDemoPoints ? fieldExperienceStyles.activityStateDemo : fieldExperienceStyles.activityStateLive]}><View style={[fieldExperienceStyles.activityStateDot, isDemoPoints && fieldExperienceStyles.activityStateDotDemo]} /><Text style={[fieldExperienceStyles.activityStateText, isDemoPoints && fieldExperienceStyles.activityStateTextDemo]}>{isDemoPoints ? "DEMO" : "LIVE"}</Text></View>
           </View>
           <View style={fieldExperienceStyles.activityListHeading}><Text style={fieldExperienceStyles.activityListTitle}>POINTS</Text><MaterialCommunityIcons name="gesture-swipe-vertical" size={15} color="#7185A4" /></View>
-          <ScrollView style={fieldExperienceStyles.activityPointList} contentContainerStyle={fieldExperienceStyles.activityPointListContent} nestedScrollEnabled showsVerticalScrollIndicator>
-            {activityWaypoints.map((waypoint, index) => <View key={`activity-${waypoint.sn}-${index}`} style={[fieldExperienceStyles.activityPointRow, fieldExperienceStyles.readableHomePointRow]}>
-              <View style={[fieldExperienceStyles.activityPointIcon, fieldExperienceStyles.readableHomePointIcon]}><Text style={[fieldExperienceStyles.activityPointIconText, fieldExperienceStyles.readablePointNumber]}>{String(index + 1).padStart(2, "0")}</Text></View>
-              <View style={[fieldExperienceStyles.activityPointDetails, fieldExperienceStyles.pointDataCentered]}><View style={fieldExperienceStyles.activityCoordinatePair}><View style={fieldExperienceStyles.activityCoordinateItem}><Text style={[fieldExperienceStyles.activityCoordinateLabel, fieldExperienceStyles.readableCoordinateLabel]}>LAT</Text><Text style={[fieldExperienceStyles.activityCoordinateValue, fieldExperienceStyles.readableCoordinateValue]}>{commandCoordinate(waypoint.lat)}</Text></View><View style={fieldExperienceStyles.activityCoordinateDivider} /><View style={fieldExperienceStyles.activityCoordinateItem}><Text style={[fieldExperienceStyles.activityCoordinateLabel, fieldExperienceStyles.readableCoordinateLabel]}>LON</Text><Text style={[fieldExperienceStyles.activityCoordinateValue, fieldExperienceStyles.readableCoordinateValue]}>{commandCoordinate(waypoint.lon)}</Text></View></View></View>
-            </View>)}
-          </ScrollView>
+          <FlatList
+            style={fieldExperienceStyles.activityPointList}
+            contentContainerStyle={fieldExperienceStyles.activityPointListContent}
+            data={activityWaypoints}
+            keyExtractor={(waypoint, index) => `activity-${waypoint.sn}-${index}`}
+            nestedScrollEnabled
+            showsVerticalScrollIndicator
+            initialNumToRender={12}
+            maxToRenderPerBatch={12}
+            windowSize={5}
+            removeClippedSubviews
+            renderItem={({ item: waypoint, index }) => (
+              <View style={[fieldExperienceStyles.activityPointRow, fieldExperienceStyles.readableHomePointRow]}>
+                <View style={[fieldExperienceStyles.activityPointIcon, fieldExperienceStyles.readableHomePointIcon]}><Text style={[fieldExperienceStyles.activityPointIconText, fieldExperienceStyles.readablePointNumber]}>{String(index + 1).padStart(2, "0")}</Text></View>
+                <View style={[fieldExperienceStyles.activityPointDetails, fieldExperienceStyles.pointDataCentered]}><View style={fieldExperienceStyles.activityCoordinatePair}><View style={fieldExperienceStyles.activityCoordinateItem}><Text style={[fieldExperienceStyles.activityCoordinateLabel, fieldExperienceStyles.readableCoordinateLabel]}>LAT</Text><Text style={[fieldExperienceStyles.activityCoordinateValue, fieldExperienceStyles.readableCoordinateValue]}>{commandCoordinate(waypoint.lat)}</Text></View><View style={fieldExperienceStyles.activityCoordinateDivider} /><View style={fieldExperienceStyles.activityCoordinateItem}><Text style={[fieldExperienceStyles.activityCoordinateLabel, fieldExperienceStyles.readableCoordinateLabel]}>LON</Text><Text style={[fieldExperienceStyles.activityCoordinateValue, fieldExperienceStyles.readableCoordinateValue]}>{commandCoordinate(waypoint.lon)}</Text></View></View></View>
+              </View>
+            )}
+          />
           <View style={fieldExperienceStyles.actionRow}>
             <TouchableOpacity style={[fieldExperienceStyles.expandPointsButton, fieldExperienceStyles.actionButtonHalf]} onPress={isProgressVisible ? closeProgressScreen : openProgressScreen} activeOpacity={0.82} accessibilityRole="button" accessibilityLabel="View mission progress">
               <View style={fieldExperienceStyles.expandPointsIcon}><MaterialCommunityIcons name="chart-box-outline" size={18} color="#FFFFFF" /></View>
@@ -8612,12 +8656,18 @@ function MissionActivityExperience({
               </View>
 
               {/* Waypoint Stepper Scroller: Only Point Number + mm Accuracy + Remark */}
-              <ScrollView
+              <FlatList
                 horizontal
+                data={activityWaypoints}
+                keyExtractor={(waypoint, index) => `step-wp-${waypoint.sn}-${index}`}
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={fieldExperienceStyles.deckStepperScrollMinimal}
-              >
-                {activityWaypoints.map((waypoint, index) => {
+                initialNumToRender={10}
+                maxToRenderPerBatch={10}
+                windowSize={5}
+                removeClippedSubviews
+                extraData={{ selectedPointIndex, currentPoint, realStatusMap, isStarting, isPreparing, pointCardWidth }}
+                renderItem={({ item: waypoint, index }) => {
                   const isFreshRunStarting = isStarting || isPreparing;
                   const pointStatus = isFreshRunStarting ? "pending" : String(realStatusMap[waypoint.sn]?.status ?? "").toLowerCase();
                   const isDone = !isFreshRunStarting && isTerminalWaypointStatus(pointStatus as WaypointUiStatus);
@@ -8642,7 +8692,6 @@ function MissionActivityExperience({
 
                   return (
                     <TouchableOpacity
-                      key={`step-wp-${waypoint.sn}-${index}`}
                       style={[
                         fieldExperienceStyles.stepCapsuleChip,
                         isActive && fieldExperienceStyles.stepCapsuleChipActive,
@@ -8684,8 +8733,8 @@ function MissionActivityExperience({
                       )}
                     </TouchableOpacity>
                   );
-                })}
-              </ScrollView>
+                }}
+              />
             </View>
 
             {/* COLUMN 2: mission controls OR in-place remote gimbal joystick */}
@@ -9180,17 +9229,22 @@ function MissionActivityExperience({
                 </View>
               )}
 
-              <ScrollView
+              <FlatList
                 style={fieldExperienceStyles.fullHeightPointsScroll}
                 contentContainerStyle={fieldExperienceStyles.fullHeightPointsScrollContent}
+                data={listWaypoints}
+                keyExtractor={(waypoint, index) => `${waypoint.sn}-${index}`}
                 showsVerticalScrollIndicator
-              >
-                {listWaypoints.map((waypoint, index) => {
+                initialNumToRender={16}
+                maxToRenderPerBatch={16}
+                windowSize={5}
+                removeClippedSubviews
+                extraData={{ isDeleteSelectMode, selectedDeleteIndices, isMovePointMode, selectedMoveIndex }}
+                renderItem={({ item: waypoint, index }) => {
                   const isSelectedForDelete = selectedDeleteIndices.includes(index);
                   const isSelectedForMove = isMovePointMode && selectedMoveIndex === index;
                   return (
                     <TouchableOpacity
-                      key={`${waypoint.sn}-${index}`}
                       style={[
                         fieldExperienceStyles.pointRow,
                         fieldExperienceStyles.readableExpandedPointRow,
@@ -9277,8 +9331,8 @@ function MissionActivityExperience({
                       )}
                     </TouchableOpacity>
                   );
-                })}
-              </ScrollView>
+                }}
+              />
             </View>
           </View>
         </Animated.View>

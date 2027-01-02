@@ -145,8 +145,19 @@ class PersistentStorageService {
     await this.waypointWritePromise;
   }
 
+  // Android AsyncStorage hits SQLite CursorWindow limits and blocks the JS
+  // thread when serializing massive missions (e.g. 4k-100k waypoints).
+  private static readonly MAX_PERSISTED_WAYPOINTS = 2000;
+
   private async writeWaypointsToDisk(waypoints: Waypoint[]): Promise<void> {
     try {
+      if (waypoints.length > PersistentStorageService.MAX_PERSISTED_WAYPOINTS) {
+        await AsyncStorage.removeItem(STORAGE_KEYS.MISSION_WAYPOINTS);
+        console.warn(
+          `[Storage] Skipping AsyncStorage write for ${waypoints.length} waypoints (cap: ${PersistentStorageService.MAX_PERSISTED_WAYPOINTS}) to prevent ANR/OOM`
+        );
+        return;
+      }
       const data = JSON.stringify(waypoints);
       await AsyncStorage.setItem(STORAGE_KEYS.MISSION_WAYPOINTS, data);
       await this.updateLastSaveTimestamp();
@@ -526,9 +537,17 @@ class PersistentStorageService {
     this.invalidateMissionReportCache();
     try {
       const operations: Array<[string, string]> = [
-        [STORAGE_KEYS.MISSION_WAYPOINTS, JSON.stringify(waypoints)],
         [STORAGE_KEYS.MISSION_STATUS_MAP, JSON.stringify(statusMap)],
       ];
+
+      if (waypoints.length <= PersistentStorageService.MAX_PERSISTED_WAYPOINTS) {
+        operations.unshift([STORAGE_KEYS.MISSION_WAYPOINTS, JSON.stringify(waypoints)]);
+      } else {
+        await AsyncStorage.removeItem(STORAGE_KEYS.MISSION_WAYPOINTS);
+        console.warn(
+          `[Storage] Skipping batch waypoint persistence for ${waypoints.length} waypoints (cap: ${PersistentStorageService.MAX_PERSISTED_WAYPOINTS}) to prevent ANR/OOM`
+        );
+      }
 
       if (metadata) {
         operations.push([STORAGE_KEYS.MISSION_METADATA, JSON.stringify(metadata)]);

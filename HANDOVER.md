@@ -2338,3 +2338,80 @@ Make uploaded mission points and their sequence numbers render above the traject
 ### 6. Current Repository State & Open Items
 - Changes are local and uncommitted. Pre-existing frontend edits from Entry 053 and earlier work were preserved.
 - The rover at `192.168.3.101:5001` was not reachable from this workstation, so live VRMS and physical Android-tablet rendering still require a bench check with the rebuilt frontend.
+
+---
+
+## Entry 055 — Large-Mission OOM Diagnosis & Virtualization Fix (4k–100k Waypoints)
+- **Date & Time:** 2027-01-02 10:59 IST
+- **Working Branch:** `client_`
+- **Agent / Contributor:** Antigravity AI Agent (Gemini Helium)
+
+### 1. Objective & Scope
+- Diagnose the hang, unresponsive buttons, and sudden white screen on the Android tablet (`SM-X406B`, Android 16, `com.dyxgcs.mobile`, PID `23545`) when uploading `NAVIA-1_CLUSTER-2_ordered.csv` (4,252 waypoints), and harden the app toward supporting 100,000 (1 lakh) waypoints without OOM.
+
+### 2. Changes Implemented
+- **Files Modified:**
+  - `src/screens/MissionReportScreen.tsx`:
+    - Added `FlatList` import from `react-native`.
+    - Replaced unvirtualized vertical Mission Points `ScrollView` + `activityWaypoints.map(...)` with a virtualized `FlatList` (`initialNumToRender={12}`, `maxToRenderPerBatch={12}`, `windowSize={5}`, `removeClippedSubviews`).
+    - Replaced unvirtualized horizontal Waypoint Stepper `ScrollView` + `activityWaypoints.map(...)` with a virtualized horizontal `FlatList` (`initialNumToRender={10}`, `maxToRenderPerBatch={10}`, `windowSize={5}`, `removeClippedSubviews`, `extraData` tracking active/selected/status/width state).
+  - `src/services/PersistentStorage.ts`:
+    - Added `MAX_PERSISTED_WAYPOINTS = 2000` guard in both `writeWaypointsToDisk()` and `batchSaveMissionState()` so oversized missions (4k–100k points) do not stall the JS thread during `JSON.stringify` or overflow Android AsyncStorage's SQLite `CursorWindow`; removes any stale oversized `MISSION_WAYPOINTS` entry with a warning log.
+
+### 3. Key Architecture & Design Decisions
+- Tablet logcat proved the crash was `java.lang.OutOfMemoryError` in React Native Fabric (`StateWrapperImpl.<init>` / `HybridData.<init>`) at the 256 MB Java heap limit after `Choreographer: Skipped 301 frames!` and repeated blocking GC pauses following the 4,252-waypoint upload.
+- Virtualizing both `activityWaypoints.map(...)` lists reduces mounted Fabric view trees from $O(N)$ (tens/hundreds of thousands of views) to $O(1)$ (~30 visible views).
+- Existing Mapbox caps in `FieldMapHost.tsx` (`limitMapPoints`, `MAX_VISIBLE_WAYPOINT_OVERLAYS = 160`, and skipping $O(N^2)$ clustering above 2,000 points) remain intact.
+
+### 4. Hardware Safety & Safety Interlocks
+- UI rendering and local persistence guards only. No PX4 arming, mission execution, E-Stop, spray, AUX, or actuator logic changed.
+
+### 5. Verification & Testing
+- **Type Check:** `npx tsc --noEmit --pretty false` -> **0 errors (`TSC_EXIT=0`)**.
+- **Unit Tests:** `npm test -- --runInBand --watch=false --testPathPattern="PersistentStorageClear"` -> **1/1 suite, 3/3 tests passed (`TEST_EXIT=0`)**.
+- **Metro / APK:** Not rebuilt or reinstalled on the tablet yet.
+
+### 6. Current Repository State & Open Items
+- Changes are local and uncommitted alongside pre-existing uncommitted work.
+- Remaining recommended hardening for true 1 lakh (100,000) point support:
+  1. Rebuild/install the Android release APK and re-test `NAVIA-1_CLUSTER-2_ordered.csv` (4,252 pts) plus a synthetic 100,000-point CSV on the `SM-X406B`.
+  2. Cap/summarize per-row validation warnings so 100,000 warnings are not accumulated in memory.
+  3. Avoid full-array deep cloning in `editHistory.begin(waypoints.map(p => ({ ...p })))` for massive missions (disable edit mode or cap history above a safe threshold).
+  4. Verify `listWaypoints.slice(0, 200)` in the expanded points panel (or virtualize it with `FlatList` if operators need to scroll past point 200).
+
+---
+
+## Entry 056 — Complete 1 Lakh (100k) Point Hardening: Validation Cap, Edit Guard & Expanded List Virtualization
+- **Date & Time:** 2027-01-02 11:06 IST
+- **Working Branch:** `client_`
+- **Agent / Contributor:** Antigravity AI Agent (Gemini Helium)
+
+### 1. Objective & Scope
+- Apply the remaining frontend hardening fixes from Entry 055 so the app safely withstands 100,000 (1 lakh) waypoints without memory spikes, deep-clone pauses, or truncated viewing.
+
+### 2. Changes Implemented
+- **Files Modified:**
+  - `src/utils/waypointValidator.ts`:
+    - Added `MAX_VALIDATION_ERRORS = 50` and `MAX_VALIDATION_WARNINGS = 50` caps via `pushError()`.
+    - Still validates every waypoint for lat/lon/alt/range/duplicate/null-island errors, and appends single summary entries (`ERRORS_TRUNCATED` / `WARNINGS_TRUNCATED`) if counts exceed 50.
+  - `src/screens/MissionReportScreen.tsx`:
+    - Added `MAX_EDITABLE_WAYPOINTS = 2000` guard: `openPointsPanel` skips `editHistory.begin(...)` when opening large missions for viewing; `handleStartAddPointMode`, `handleStartMovePointMode`, and `handleToggleEdit` show an info notification and return early instead of deep-cloning 100k objects into the 50-step undo history.
+    - Replaced the expanded points panel's `<ScrollView>` + `listWaypoints.slice(0, 200).map(...)` with a virtualized `FlatList` over all `listWaypoints` (`initialNumToRender={16}`, `maxToRenderPerBatch={16}`, `windowSize={5}`, `removeClippedSubviews`, `extraData`).
+
+### 3. Key Architecture & Design Decisions
+- Every validation rule still runs on every waypoint, so critical errors are never skipped; only redundant object allocations beyond 50 per severity are suppressed.
+- Operators can still view and scroll all 100,000 points in the expanded Mission Points panel via virtualization while edit-mode deep cloning is safely blocked above 2,000 points.
+
+### 4. Hardware Safety & Safety Interlocks
+- Frontend validation/rendering/edit-guard changes only. No PX4 arming, mission execution, E-Stop, spray, AUX, or actuator logic changed.
+
+### 5. Verification & Testing
+- **Type Check:** `npx tsc --noEmit --pretty false` -> **0 errors (`TSC_EXIT=0`)**.
+- **Unit Tests:** `npx jest --runInBand --watch=false src/components/missionreport/__tests__/MissionEditAndControls.test.tsx src/services/__tests__/PersistentStorageClear.test.ts` -> **2/2 suites, 18/18 tests passed (`TEST_EXIT=0`)**.
+- **APK / Device:** Rebuild and install on the `SM-X406B` tablet to verify `NAVIA-1_CLUSTER-2_ordered.csv` (4,252 pts) and a synthetic 100,000-point CSV.
+
+### 6. Current Repository State & Open Items
+- Changes are local and uncommitted alongside pre-existing uncommitted work.
+- Next step: rebuild/install the Android release APK on the tablet and run the live stress test.
+
+
