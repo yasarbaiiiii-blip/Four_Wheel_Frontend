@@ -2414,4 +2414,74 @@ Make uploaded mission points and their sequence numbers render above the traject
 - Changes are local and uncommitted alongside pre-existing uncommitted work.
 - Next step: rebuild/install the Android release APK on the tablet and run the live stress test.
 
+---
+
+## Entry 057 — Fix New APK Showing Rover Offline (Cleartext HTTP Config Plugin + Health-Check Loop Guard)
+- **Date & Time:** 2027-01-02 13:40 IST
+- **Working Branch:** `client_`
+- **Agent / Contributor:** Antigravity AI Agent (Gemini Helium)
+
+### 1. Objective & Scope
+- Diagnose and fix why the newly built Android APK (`com.dyxgcs.mobile`, `targetSdk=36`, Android 16 tablet `SM_X406B`) displayed `DYX 4WD Rover` (`192.168.5.101:5001`) as `OFFLINE` even though UDP beacons were arriving every ~2 s and the tablet received `HTTP/1.1 200 OK` from `/api/health` over `toybox nc`.
+
+### 2. Changes Implemented
+- **Files Created:**
+  - `plugins/withAndroidCleartextTraffic.js`: Expo config plugin setting `android:usesCleartextTraffic="true"` and `android:networkSecurityConfig="@xml/network_security_config"` on `<application>` and writing `res/xml/network_security_config.xml` during `expo prebuild` / EAS builds.
+  - `src/services/__tests__/roverPresence.test.ts`: 4 unit tests covering `HEALTH_INTERVAL_MS` throttling on failure, `MAX_FAILURES` offline transition without looping, concurrent in-flight deduplication, and `service: "rover_backend"` health payload acceptance.
+- **Files Modified:**
+  - `app.json`: Registered `"./plugins/withAndroidCleartextTraffic"` in `expo.plugins`.
+  - `src/services/roverPresence.ts`: Added per-rover `inFlight` and `lastAttempt` maps, `shouldCheckRover()`, `resetPresenceState()`, and optional `{ force?: boolean }` on `applyHealthResult()` / `refreshAllHealth()`.
+  - `src/screens/RoverDiscoveryScreen.tsx`: Switched the `beaconListener.start` callback guard from `rover.lastHttpSeen` (which stays `0` when offline) to `shouldCheckRover(rover.roverId)`, and passed `{ force: true }` from manual `handleRefresh`.
+
+### 3. Key Architecture & Design Decisions
+- `aapt2 dump xmltree` on the installed APK proved that `android:usesCleartextTraffic`, `android:networkSecurityConfig`, and `res/xml/network_security_config.xml` were all missing from the generated build because Expo SDK 54 ignores `android.usesCleartextTraffic` in `app.json` without a config plugin.
+- Following the repository convention of `plugins/withAndroidReleaseOptimizations.js`, a small zero-dependency config plugin guarantees cleartext HTTP survives clean `expo prebuild` / EAS builds.
+- Throttling by `lastAttempt` (instead of `lastHttpSeen`) and gating `inFlight` prevents `beaconListener.updateHttpStatus(id, false)` -> `emit()` from triggering an immediate tight `fetch()` loop.
+
+### 4. Hardware Safety & Safety Interlocks
+- Discovery / HTTP presence and Android network config only. No PX4 arming, mission execution, E-Stop, spray, AUX, or actuator logic changed.
+
+### 5. Verification & Testing
+- **Config plugin load check:** `node -e "require('./plugins/withAndroidCleartextTraffic.js')"` -> `PLUGIN_TYPE=function`.
+- **Unit Tests:** `npx jest --runInBand --watch=false src/services/__tests__/roverPresence.test.ts` -> **1/1 suite, 4/4 tests passed**.
+- **Type Check:** `npx tsc --noEmit --pretty false` -> **0 errors (`TSC_EXIT=0`)**.
+- **APK:** Rebuild and reinstall the Android APK (`npx expo prebuild` / EAS build) so the new config plugin is baked into `AndroidManifest.xml` and `res/xml/network_security_config.xml`.
+
+### 6. Current Repository State & Open Items
+- Changes are local and uncommitted alongside pre-existing uncommitted work.
+- Immediate next step: rebuild and install the APK on `SM_X406B`, then confirm `DYX 4WD Rover` shows `ONLINE` and connects cleanly over `http://192.168.5.101:5001`.
+
+---
+
+## Entry 058 — Fix Large-CSV Upload Hang (`requestIdleCallback` Starvation in `chunkedParser.ts`)
+- **Date & Time:** 2027-01-02 14:40 IST
+- **Working Branch:** `client_`
+- **Agent / Contributor:** Antigravity AI Agent (Gemini Helium)
+
+### 1. Objective & Scope
+- Diagnose why uploading `NAVIA-1_CLUSTER-2_ordered.csv` (4,253 rows, 170 KB) on the connected debug build (`SM_X406B`, `DYX_4WD_ROVER` Wi-Fi, Socket.IO connected) produced no response after `[chunkedParser] Headers OK`.
+
+### 2. Changes Implemented
+- **Files Modified:**
+  - `src/utils/chunkedParser.ts`: Replaced `requestIdleCallback` scheduling with time-sliced `setTimeout(cb, 0)` scheduling (`TIME_SLICE_MS = 12`) using an iterative loop inside `processSlice()`.
+- **Files Created:**
+  - `src/utils/__tests__/chunkedParser.test.ts`: 2 unit tests confirming a 4,253-row CSV parses completely without touching `requestIdleCallback` (even when stubbed to never fire), and that invalid rows reject cleanly.
+
+### 3. Key Architecture & Design Decisions
+- Tablet logcat showed `[chunkedParser] Headers OK — lat: 1, lon: 2, alt: -1, delim: ","` at `14:34:53.490` and then zero further progress for 2+ minutes while the app stayed alive.
+- On React Native 0.81 / Hermes Fabric with active Socket.IO telemetry, native `requestIdleCallback` can starve indefinitely. Time-sliced `setTimeout(cb, 0)` guarantees deterministic forward progress while still yielding to UI touches, animations, and E-Stop every ~12 ms, and avoids recursive stack growth for 100k-row files.
+
+### 4. Hardware Safety & Safety Interlocks
+- CSV import scheduling only. No PX4 arming, mission execution, E-Stop, spray, AUX, or actuator logic changed.
+
+### 5. Verification & Testing
+- **Unit Tests:** `npx jest --runInBand --watch=false src/utils/__tests__/chunkedParser.test.ts` -> **1/1 suite, 2/2 tests passed (`JEST_EXIT=0`)**.
+- **Metro Status:** `http://127.0.0.1:8081/status` -> **HTTP 200** (`packager-status:running`).
+- **Device Check:** Reload JS bundle in the debug build (Fast Refresh / Metro) and re-upload `NAVIA-1_CLUSTER-2_ordered.csv` on `SM_X406B`.
+
+### 6. Current Repository State & Open Items
+- Changes are local and uncommitted alongside pre-existing uncommitted work.
+
+
+
 

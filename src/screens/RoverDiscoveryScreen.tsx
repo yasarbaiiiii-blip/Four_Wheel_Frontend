@@ -39,6 +39,7 @@ import {
   fetchRoverHealth,
   refreshAllHealth,
   restoreKnownRovers,
+  shouldCheckRover,
 } from "../services/roverPresence";
 import { isMetroBundlerUrl, setBackendURL } from "../config";
 import { useAuth } from "../hooks/useAuth";
@@ -136,8 +137,7 @@ export default function RoverDiscoveryScreen({
         setDiscoveredRovers(rovers);
       }
       for (const rover of rovers) {
-        const lastHttp = rover.lastHttpSeen ?? 0;
-        if (Date.now() - lastHttp > HEALTH_INTERVAL_MS) {
+        if (shouldCheckRover(rover.roverId)) {
           void applyHealthResult(rover);
         }
       }
@@ -174,7 +174,7 @@ export default function RoverDiscoveryScreen({
 
   const handleRefresh = () => {
     setNetworkDevices([]);
-    void refreshAllHealth();
+    void refreshAllHealth({ force: true });
     void runNetworkScan();
   };
 

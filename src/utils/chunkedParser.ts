@@ -44,21 +44,17 @@ export interface ChunkedParseOptions {
 // Only use chunked parsing for files large enough to actually freeze the JS thread.
 const CHUNK_THRESHOLD = 1000;
 
-// ── requestIdleCallback polyfill ─────────────────────────────────────────────
+// ── Chunk scheduler ──────────────────────────────────────────────────────────
+// In React Native 0.81 / Hermes Fabric, native requestIdleCallback can starve
+// indefinitely while live Socket.IO telemetry keeps the event loop active
+// (observed stalling 2+ minutes on a 4,253-row CSV with zero progress).
+// Yielding via setTimeout(..., 0) keeps the UI and E-Stop responsive between
+// time-sliced chunks while guaranteeing deterministic forward progress.
+const TIME_SLICE_MS = 12;
 
-const scheduleIdle: typeof requestIdleCallback =
-  typeof requestIdleCallback === 'function'
-    ? requestIdleCallback
-    : (cb, opts) => {
-        const timeout = opts?.timeout ?? 200;
-        return setTimeout(() => {
-          const start = Date.now();
-          cb({
-            didTimeout: true,
-            timeRemaining: () => Math.max(0, 50 - (Date.now() - start)),
-          });
-        }, 1) as unknown as number;
-      };
+function scheduleNextChunk(cb: () => void): void {
+  setTimeout(cb, 0);
+}
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -190,7 +186,7 @@ export function parseCSVChunked(
   fileName: string,
   options?: ChunkedParseOptions,
 ): Promise<PathPlanWaypoint[]> {
-  const { onProgress, chunkSize = 100, idleTimeout = 200 } = options ?? {};
+  const { onProgress, chunkSize = 100 } = options ?? {};
 
   const clean = sanitizeContent(content);
   const lines = clean.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
@@ -215,37 +211,41 @@ export function parseCSVChunked(
     return Promise.resolve(result);
   }
 
-  // Large file — parse in chunks
+  // Large file — parse in time-sliced chunks, yielding via setTimeout(0)
   return new Promise((resolve, reject) => {
     const waypoints: PathPlanWaypoint[] = [];
     let lineIndex = 0;
     let firstError: string | null = null;
 
-    function processChunk(deadline: IdleDeadline | { didTimeout: boolean; timeRemaining: () => number }) {
-      // If we've already hit an error, stop
-      if (firstError) {
-        reject(new Error(firstError));
-        return;
-      }
+    function processSlice() {
+      const sliceStart = Date.now();
 
-      // Process rows until we run out of time or finish the chunk
-      const chunkEnd = Math.min(lineIndex + chunkSize, dataLines.length);
+      while (lineIndex < dataLines.length && !firstError) {
+        const chunkEnd = Math.min(lineIndex + chunkSize, dataLines.length);
 
-      for (let i = lineIndex; i < chunkEnd; i++) {
-        const result = parseRow(dataLines[i], i, headers);
-        if (typeof result === 'string') {
-          firstError = result;
+        for (let i = lineIndex; i < chunkEnd; i++) {
+          const result = parseRow(dataLines[i], i, headers);
+          if (typeof result === 'string') {
+            firstError = result;
+            break;
+          }
+          waypoints.push(result);
+        }
+
+        lineIndex = chunkEnd;
+
+        const progress = Math.round((lineIndex / dataLines.length) * 100);
+        onProgress?.({ progress, parsed: lineIndex, total: dataLines.length });
+
+        if (firstError || lineIndex >= dataLines.length) {
           break;
         }
-        waypoints.push(result);
+
+        if (Date.now() - sliceStart >= TIME_SLICE_MS) {
+          break;
+        }
       }
 
-      lineIndex = chunkEnd;
-
-      const progress = Math.round((lineIndex / dataLines.length) * 100);
-      onProgress?.({ progress, parsed: lineIndex, total: dataLines.length });
-
-      // Check if we're done or hit an error
       if (firstError) {
         reject(new Error(firstError));
         return;
@@ -256,20 +256,11 @@ export function parseCSVChunked(
         return;
       }
 
-      // If there's still idle time, process another chunk immediately
-      // Otherwise, schedule the next chunk for the next idle period
-      const remaining = deadline.timeRemaining?.() ?? 0;
-      if (remaining > 5) {
-        // Still idle — keep processing
-        processChunk(deadline);
-      } else {
-        // No idle time left — schedule next chunk
-        scheduleIdle(processChunk, { timeout: idleTimeout });
-      }
+      scheduleNextChunk(processSlice);
     }
 
-    // Start the first chunk
-    scheduleIdle(processChunk, { timeout: idleTimeout });
+    // Start the first slice on the next macrotask
+    scheduleNextChunk(processSlice);
   });
 }
 

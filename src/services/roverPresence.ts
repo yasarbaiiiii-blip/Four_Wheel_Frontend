@@ -20,6 +20,25 @@ export const SCAN_CONCURRENCY = 20;
 export const ROVER_API_PORT = 5001;
 
 const failures = new Map<string, number>();
+const inFlight = new Set<string>();
+const lastAttempt = new Map<string, number>();
+
+export function shouldCheckRover(
+  roverId: string,
+  now: number = Date.now(),
+): boolean {
+  if (inFlight.has(roverId)) {
+    return false;
+  }
+  const previous = lastAttempt.get(roverId) ?? 0;
+  return now - previous >= HEALTH_INTERVAL_MS;
+}
+
+export function resetPresenceState(): void {
+  failures.clear();
+  inFlight.clear();
+  lastAttempt.clear();
+}
 
 export interface RoverHealthBody {
   ok: boolean;
@@ -94,32 +113,51 @@ function roverFromHealth(
   };
 }
 
-export async function applyHealthResult(rover: DiscoveredRover): Promise<boolean> {
-  const online = await checkRover(rover);
-
-  if (online) {
-    failures.set(rover.roverId, 0);
-    beaconListener.updateHttpStatus(rover.roverId, true);
-    await rememberRover({
-      roverId: rover.roverId,
-      roverName: rover.roverName,
-      ip: rover.ip,
-      port: rover.port,
-    });
-    return true;
+export async function applyHealthResult(
+  rover: DiscoveredRover,
+  options?: { force?: boolean },
+): Promise<boolean> {
+  if (inFlight.has(rover.roverId)) {
+    return rover.online;
+  }
+  if (!options?.force && !shouldCheckRover(rover.roverId)) {
+    return rover.online;
   }
 
-  const count = (failures.get(rover.roverId) ?? 0) + 1;
-  failures.set(rover.roverId, count);
-  if (count >= MAX_FAILURES) {
-    beaconListener.updateHttpStatus(rover.roverId, false);
+  inFlight.add(rover.roverId);
+  lastAttempt.set(rover.roverId, Date.now());
+
+  try {
+    const online = await checkRover(rover);
+
+    if (online) {
+      failures.set(rover.roverId, 0);
+      beaconListener.updateHttpStatus(rover.roverId, true);
+      await rememberRover({
+        roverId: rover.roverId,
+        roverName: rover.roverName,
+        ip: rover.ip,
+        port: rover.port,
+      });
+      return true;
+    }
+
+    const count = (failures.get(rover.roverId) ?? 0) + 1;
+    failures.set(rover.roverId, count);
+    if (count >= MAX_FAILURES) {
+      beaconListener.updateHttpStatus(rover.roverId, false);
+    }
+    return false;
+  } finally {
+    inFlight.delete(rover.roverId);
   }
-  return false;
 }
 
-export async function refreshAllHealth(): Promise<void> {
+export async function refreshAllHealth(options?: {
+  force?: boolean;
+}): Promise<void> {
   const rovers = beaconListener.getDiscoveredRovers();
-  await Promise.all(rovers.map((rover) => applyHealthResult(rover)));
+  await Promise.all(rovers.map((rover) => applyHealthResult(rover, options)));
 }
 
 export async function restoreKnownRovers(): Promise<DiscoveredRover[]> {
